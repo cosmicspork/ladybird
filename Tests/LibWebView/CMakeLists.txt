@@ -96,6 +96,7 @@ set(TEST_SOURCES
     TestPlatformFeatures.cpp
     TestProfile.cpp
     TestProxySettings.cpp
+    TestScriptingSettings.cpp
     TestSessionHistory.cpp
     TestSessionHistoryTraversalQueue.cpp
     TestSiteCompatibilityDataLoading.cpp
