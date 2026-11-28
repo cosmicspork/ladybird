@@ -14,6 +14,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebCommon/HTML/AutoplayPolicy.h>
 #include <LibWebCommon/HTML/ScriptingPolicy.h>
+#include <LibWebCommon/StorageAPI/SiteDataPolicy.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CrashReport.h>
@@ -268,6 +269,7 @@ JsonObject SettingsUI::serialize_settings() const
     JsonObject site_settings;
     site_settings.set("autoplay"sv, settings.get("autoplay"sv).value());
     site_settings.set("javascript"sv, settings.get("javascript"sv).value());
+    site_settings.set("cookies"sv, settings.get("siteData"sv).value());
     for (auto name : Web::Permissions::PERMISSION_NAMES) {
         JsonArray sites;
         for (auto const& site : Application::default_session().permission_manager->site_decisions(name)) {
@@ -577,6 +579,9 @@ void SettingsUI::set_site_setting_policy(JsonValue const& site_setting)
     } else if (*setting == "javascript"sv) {
         if (auto parsed = Web::HTML::scripting_policy_from_string(*policy); parsed.has_value())
             Application::settings().set_scripting_policy(*parsed);
+    } else if (*setting == "cookies"sv) {
+        if (auto parsed = Web::StorageAPI::site_data_policy_from_string(*policy); parsed.has_value())
+            Application::settings().set_site_data_policy(*parsed);
     } else if (auto name = Web::Permissions::permission_name_from_string(*setting); name.has_value()) {
         if (*policy == "ask"sv)
             Application::settings().set_permission_policy(*name, PermissionPolicy::Ask);
@@ -608,6 +613,13 @@ void SettingsUI::add_site_setting_filter(JsonValue const& site_setting)
     if (*setting == "javascript"sv) {
         if (auto parsed = Web::HTML::scripting_policy_from_string(*policy); parsed.has_value())
             (void)Application::settings().add_scripting_site_filter(*filter, *parsed);
+        return;
+    }
+
+    // NB: Cookies are decided by site rather than by origin, so their filters are not origins.
+    if (*setting == "cookies"sv) {
+        if (auto parsed = Web::StorageAPI::site_data_policy_from_string(*policy); parsed.has_value())
+            (void)Application::settings().add_site_data_site_filter(*filter, *parsed);
         return;
     }
 
@@ -647,6 +659,11 @@ void SettingsUI::remove_site_setting_filter(JsonValue const& site_setting)
         return;
     }
 
+    if (*setting == "cookies"sv) {
+        Application::settings().remove_site_data_site_filter(*filter);
+        return;
+    }
+
     auto origin = site_setting_origin(*filter);
     if (!origin.has_value())
         return;
@@ -671,6 +688,8 @@ void SettingsUI::remove_all_site_setting_filters(JsonValue const& site_setting)
         Application::settings().remove_all_autoplay_site_filters();
     } else if (*setting == "javascript"sv) {
         Application::settings().remove_all_scripting_site_filters();
+    } else if (*setting == "cookies"sv) {
+        Application::settings().remove_all_site_data_site_filters();
     } else if (auto name = Web::Permissions::permission_name_from_string(*setting); name.has_value()) {
         auto& manager = *Application::default_session().permission_manager;
 
