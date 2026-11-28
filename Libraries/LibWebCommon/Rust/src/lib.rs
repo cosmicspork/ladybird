@@ -18,3 +18,4 @@ pub mod html;
 pub mod infra;
 pub mod mime_sniff;
 pub mod script_policy;
+pub mod site_data_policy;
