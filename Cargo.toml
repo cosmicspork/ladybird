@@ -24,6 +24,7 @@ members = [
     "Libraries/LibWasm/Engine",
     "Libraries/LibWasm/JIT",
     "Libraries/LibWasm/Module",
+    "Libraries/LibWebCommon/ContainerRules/Rust",
     "Libraries/LibWebCommon/Rust",
     "Libraries/LibWebCommon/ScriptPolicy/Rust",
     "Libraries/LibWebView/ProxySettings/Rust",
