@@ -163,6 +163,7 @@ if (NOT WIN32)
         TestBeforeUnload.cpp
         TestBrowserHistoryTraversal.cpp
         TestCompositorStartup.cpp
+        TestContainerSessions.cpp
         TestCrashOverlay.cpp
         TestCrashReportSubmission.cpp
         TestFavicon.cpp

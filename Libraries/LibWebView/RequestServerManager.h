@@ -110,6 +110,9 @@ public:
 
     bool uses_site_request_servers() const { return m_maximum_site_instances > 0; }
 
+    // Where the caches of the containers' sites are, each container's in the directory named by its ID.
+    static ByteString container_caches_directory();
+
     // The process of the client is about to exit for good, such as for a discarded tab. If no other client of its
     // RequestServer is left then, nothing is likely to need that server soon, so it is retired right away.
     void retire_without_delay_once_disconnected(int client_id);
@@ -123,7 +126,8 @@ private:
     void retire_idle_instances();
 
     ByteString sites_directory() const;
-    ByteString cache_path_for_site(Utf16String const& site) const;
+    static ByteString sites_directory_of_container(ContainerId);
+    ByteString cache_path_for_site(BrowsingSession const&, Utf16String const& site) const;
     ByteBuffer load_or_create_site_cache_key() const;
     bool is_live_cache_path(ByteString const&) const;
     Vector<ByteString> dormant_site_cache_paths();

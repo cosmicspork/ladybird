@@ -121,7 +121,7 @@ void RequestServerManager::for_each_instance(Function<IterationDecision(RequestS
 
 ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
 {
-    auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
+    auto cache_path = site.has_value() ? cache_path_for_site(*session, *site) : Application::request_server_options().cache_path;
     auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
     TRY(launch_process(*instance));
     m_instances.append(instance);
@@ -134,8 +134,10 @@ ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instan
 {
     // Private sessions keep nothing on disk. Every RequestServer of a session would open the same cache otherwise.
     // A site's responses only pass through the RequestServer with no site on their way to the site's own.
+    // NB: The RequestServer with no site of a container must not open the cache that the ordinary session's has.
     auto is_private = instance.session().is_private();
-    auto keeps_disk_cache = is_private == IsPrivate::No && (instance.site().has_value() || !uses_site_request_servers());
+    auto shares_one_disk_cache = !uses_site_request_servers() && !instance.session().container_id().has_value();
+    auto keeps_disk_cache = is_private == IsPrivate::No && (instance.site().has_value() || shares_one_disk_cache);
     auto disk_cache_mode = keeps_disk_cache ? Application::request_server_options().http_disk_cache_mode : HTTPDiskCacheMode::Disabled;
     auto control_client = TRY(launch_request_server_process(instance.cache_path(), instance.site(), is_private, disk_cache_mode));
 
@@ -357,13 +359,26 @@ ByteString RequestServerManager::sites_directory() const
     return LexicalPath::join(Application::request_server_options().cache_path, "RequestServer"sv, "Sites"sv).string();
 }
 
+ByteString RequestServerManager::container_caches_directory()
+{
+    return LexicalPath::join(Application::request_server_options().cache_path, "RequestServer"sv, "Containers"sv).string();
+}
+
+// A container keeps the caches of its sites apart from those of every other session, so that what a site left in the
+// cache of one cannot be read from another.
+ByteString RequestServerManager::sites_directory_of_container(ContainerId container_id)
+{
+    return LexicalPath::join(container_caches_directory(), ByteString::formatted("{}", container_id), "Sites"sv).string();
+}
+
 // The sandbox of a RequestServer does not stop it from asking whether a path exists, so a name that it could work out
 // itself would tell it which other sites the user has visited.
-ByteString RequestServerManager::cache_path_for_site(Utf16String const& site) const
+ByteString RequestServerManager::cache_path_for_site(BrowsingSession const& session, Utf16String const& site) const
 {
     auto site_bytes = site.to_byte_string();
     auto digest = MUST(Crypto::Authentication::hmac(Crypto::Hash::HashKind::SHA256, m_site_cache_key, site_bytes.bytes()));
-    return LexicalPath::join(sites_directory(), encode_hex(digest.bytes())).string();
+    auto directory = session.container_id().has_value() ? sites_directory_of_container(*session.container_id()) : sites_directory();
+    return LexicalPath::join(directory, encode_hex(digest.bytes())).string();
 }
 
 ByteBuffer RequestServerManager::load_or_create_site_cache_key() const
@@ -377,6 +392,7 @@ ByteBuffer RequestServerManager::load_or_create_site_cache_key() const
 
     // Nothing can find the caches of sites that were named with another key.
     (void)FileSystem::remove(sites_directory(), FileSystem::RecursionMode::Allowed);
+    (void)FileSystem::remove(container_caches_directory(), FileSystem::RecursionMode::Allowed);
 
     auto key = MUST(ByteBuffer::create_uninitialized(site_cache_key_size));
     fill_with_random(key.bytes());
@@ -403,12 +419,19 @@ bool RequestServerManager::is_live_cache_path(ByteString const& path) const
 Vector<ByteString> RequestServerManager::dormant_site_cache_paths()
 {
     Vector<ByteString> paths;
-    Core::DirIterator iterator(sites_directory(), Core::DirIterator::SkipParentAndBaseDir);
-    while (iterator.has_next()) {
-        auto path = iterator.next_full_path();
-        if (!is_live_cache_path(path))
-            paths.append(move(path));
-    }
+    auto append_dormant_caches_under = [&](ByteString const& directory) {
+        Core::DirIterator iterator(directory, Core::DirIterator::SkipParentAndBaseDir);
+        while (iterator.has_next()) {
+            auto path = iterator.next_full_path();
+            if (!is_live_cache_path(path))
+                paths.append(move(path));
+        }
+    };
+    append_dormant_caches_under(sites_directory());
+
+    Core::DirIterator containers(container_caches_directory(), Core::DirIterator::SkipParentAndBaseDir);
+    while (containers.has_next())
+        append_dormant_caches_under(LexicalPath::join(containers.next_full_path(), "Sites"sv).string());
     return paths;
 }
 

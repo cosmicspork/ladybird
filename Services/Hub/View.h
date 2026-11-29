@@ -18,6 +18,8 @@ public:
 
     struct InitialState {
         WebView::IsPrivate is_private { WebView::IsPrivate::No };
+        // The container the tab is in, if it is in one. A private view is in none.
+        Optional<WebView::ContainerId> container_id {};
         double device_pixel_ratio { 1.0 };
         double maximum_frames_per_second { 60.0 };
         Optional<u64> display_id;
