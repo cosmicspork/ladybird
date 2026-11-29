@@ -24,6 +24,7 @@
 #include <LibRequests/RequestClient.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
+#include <LibWebCommon/StorageAPI/SiteDataPolicy.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/ContainerSessions.h>
@@ -40,6 +41,7 @@
 
 namespace {
 
+using Web::StorageAPI::SiteDataPolicy;
 using WebView::ContainerColor;
 using WebView::ContainerId;
 using WebView::IsPrivate;
@@ -354,6 +356,36 @@ TEST_CASE(each_container_has_a_browsing_session_of_its_own)
     auto ordinary_client = TRY_OR_FAIL(WebView::Application::request_server_client());
     EXPECT_EQ(app->session_for_request_server_client(client_id_of(*work_client)).ptr(), work_session.ptr());
     EXPECT_EQ(app->session_for_request_server_client(client_id_of(*ordinary_client)).ptr(), &ordinary_session);
+}
+
+TEST_CASE(a_container_follows_the_rules_for_site_data)
+{
+    Test::HeadlessTestEnvironment environment { "TestContainerSessions"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    auto& containers = WebView::Application::containers();
+    auto work = TRY_OR_FAIL(containers.add("Work"sv, ContainerColor::Blue));
+    auto banking = TRY_OR_FAIL(containers.add("Banking"sv, ContainerColor::Green));
+    auto& settings = WebView::Application::settings();
+
+    // A container's cookie jar is its own, but the user's rules for cookies are the same in every tab.
+    auto work_session = WebView::Application::session_for_new_view(IsPrivate::No, work.id);
+    EXPECT_EQ(work_session->cookie_jar->site_data_rules().default_policy(), SiteDataPolicy::Allow);
+
+    // A session that is already made is told when the rules change.
+    settings.set_site_data_policy(SiteDataPolicy::Block);
+    EXPECT_EQ(work_session->cookie_jar->site_data_rules().default_policy(), SiteDataPolicy::Block);
+
+    // A session that is made later starts with the rules of that time.
+    auto banking_session = WebView::Application::session_for_new_view(IsPrivate::No, banking.id);
+    EXPECT_EQ(banking_session->cookie_jar->site_data_rules().default_policy(), SiteDataPolicy::Block);
+
+    settings.set_site_data_policy(SiteDataPolicy::BlockThirdParty);
+    EXPECT_EQ(work_session->cookie_jar->site_data_rules().default_policy(), SiteDataPolicy::BlockThirdParty);
+    EXPECT_EQ(banking_session->cookie_jar->site_data_rules().default_policy(), SiteDataPolicy::BlockThirdParty);
+    EXPECT_EQ(WebView::Application::default_session().cookie_jar->site_data_rules().default_policy(), SiteDataPolicy::BlockThirdParty);
+
+    settings.set_site_data_policy(SiteDataPolicy::Allow);
 }
 
 TEST_CASE(a_container_that_the_store_does_not_hold_saves_nothing)

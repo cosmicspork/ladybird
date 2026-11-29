@@ -1304,6 +1304,8 @@ void Application::create_container_sessions()
         session.permission_manager->register_observer(*m_permission_manager_observer);
         session.permission_manager->on_deadlines_changed = [this] { schedule_permission_expiry(); };
         schedule_permission_expiry();
+
+        session.cookie_jar->set_site_data_rules(m_settings->site_data_rules());
     };
     m_container_sessions->delete_data_of_removed_containers();
 }
@@ -3223,6 +3225,7 @@ void Application::site_data_settings_changed(Badge<ApplicationSettingsObserver>)
     auto rules = m_settings->site_data_rules();
     if (auto session = m_private_session.strong_ref())
         session->cookie_jar->set_site_data_rules(rules);
+    for_each_container_session([&](BrowsingSession& session, auto) { session.cookie_jar->set_site_data_rules(rules); });
     m_default_session->cookie_jar->set_site_data_rules(move(rules));
 }
 
