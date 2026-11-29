@@ -15,6 +15,7 @@
 #include <AK/Types.h>
 #include <AK/Vector.h>
 #include <AK/Weakable.h>
+#include <LibWebCommon/WebView/ContainerSiteAssignments.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
 
@@ -26,15 +27,21 @@ enum class IsPrivate : u8 {
 };
 
 // The ordinary session lives as long as the application. A private one is owned by its views and content processes,
-// and everything else holds it weakly, so nothing outliving them can bring one back.
+// and everything else holds it weakly, so nothing outliving them can bring one back. The session of a container is
+// made when a view first needs it, and then lives as long as the application.
 class WEBVIEW_API BrowsingSession
     : public RefCounted<BrowsingSession>
     , public Weakable<BrowsingSession> {
 public:
     static NonnullRefPtr<BrowsingSession> create(IsPrivate);
+    // NB: The stores of a container's session are null until ContainerSessions fills them in.
+    static NonnullRefPtr<BrowsingSession> create_for_container(ContainerId);
     ~BrowsingSession();
 
     IsPrivate is_private() const { return m_is_private; }
+
+    // The container whose tabs this is the session of. The ordinary session and a private one belong to none.
+    Optional<ContainerId> container_id() const { return m_container_id; }
 
     // No two sessions of the application share an ID.
     u64 id() const { return m_id; }
@@ -65,10 +72,11 @@ public:
     Vector<CertificateException> trusted_certificates;
 
 private:
-    explicit BrowsingSession(IsPrivate);
+    BrowsingSession(IsPrivate, Optional<ContainerId>);
 
     u64 m_id { 0 };
     IsPrivate m_is_private { IsPrivate::No };
+    Optional<ContainerId> m_container_id;
 };
 
 }

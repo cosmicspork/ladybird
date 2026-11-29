@@ -134,8 +134,11 @@ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML
     View::InitialState initial_state;
     if (related_view)
         initial_state = static_cast<View const&>(*related_view).initial_state_for_related_view();
-    else if (auto active_view = active_web_view(); active_view.has_value())
+    else if (auto active_view = active_web_view(); active_view.has_value()) {
         initial_state = static_cast<View&>(*active_view).initial_state_for_related_view();
+        // NB: Only a tab that a page opened is in the container of that page's tab.
+        initial_state.container_id = {};
+    }
     auto& view = const_cast<Application&>(*this).create_view(move(initial_state));
     Optional<u64> source_view_id;
     if (related_view)

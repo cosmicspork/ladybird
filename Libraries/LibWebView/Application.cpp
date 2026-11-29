@@ -308,9 +308,9 @@ void Application::set_cpu_profiler_process(Core::Process process, OwnPtr<Core::F
 #endif
 }
 
-ErrorOr<NonnullRefPtr<Requests::RequestClient>> Application::request_server_client(IsPrivate is_private)
+ErrorOr<NonnullRefPtr<Requests::RequestClient>> Application::request_server_client(IsPrivate is_private, Optional<ContainerId> container_id)
 {
-    auto instance = TRY(request_server_manager().browser_instance(session_for_new_view(is_private)));
+    auto instance = TRY(request_server_manager().browser_instance(session_for_new_view(is_private, container_id)));
     return instance->ui_client();
 }
 
@@ -1255,10 +1255,13 @@ Web::HTML::CrossProcessId Application::allocate_ui_process_cross_process_id()
     return m_ui_process_cross_process_id_allocator.allocate();
 }
 
-NonnullRefPtr<BrowsingSession> Application::session_for_new_view(IsPrivate is_private)
+NonnullRefPtr<BrowsingSession> Application::session_for_new_view(IsPrivate is_private, Optional<ContainerId> container_id)
 {
-    if (is_private == IsPrivate::No)
+    if (is_private == IsPrivate::No) {
+        if (container_id.has_value())
+            return the().m_container_sessions->session_for(*container_id);
         return *the().m_default_session;
+    }
 
     if (auto session = the().m_private_session.strong_ref())
         return *session;
@@ -1270,6 +1273,54 @@ NonnullRefPtr<BrowsingSession> Application::session_for_new_view(IsPrivate is_pr
     session->cookie_jar->set_site_data_rules(the().m_settings->site_data_rules());
     the().m_private_session = session;
     return session;
+}
+
+ContainerStore& Application::containers()
+{
+    return the().m_container_sessions->store();
+}
+
+void Application::create_container_sessions()
+{
+    auto store = ContainerStore::create(LexicalPath::join(profile().paths().config, "Containers.json"sv).string());
+    ContainerSessions::Directories directories {
+        .config = LexicalPath::join(profile().paths().config, "Containers"sv).string(),
+        .data = LexicalPath::join(profile().paths().data, "Containers"sv).string(),
+        .cache = RequestServerManager::container_caches_directory(),
+    };
+    auto keeps_databases = m_browser_options.disable_sql_database == DisableSQLDatabase::No
+        ? ContainerSessions::KeepsDatabases::Yes
+        : ContainerSessions::KeepsDatabases::No;
+
+    m_container_sessions = make<ContainerSessions>(move(store), move(directories), keeps_databases, *m_default_session->permission_manager);
+    m_container_sessions->on_session_made = [this](BrowsingSession& session, ContainerSessions::HasOwnPermissionDefaults has_own_permission_defaults) {
+        // NB: A session that has no defaults of its own reads those of the ordinary session.
+        if (has_own_permission_defaults == ContainerSessions::HasOwnPermissionDefaults::Yes) {
+            auto const& ordinary = *m_default_session->permission_manager;
+            for (auto name : Web::Permissions::PERMISSION_NAMES)
+                session.permission_manager->set_global_default(name, ordinary.global_default(name));
+            session.permission_manager->set_os_denies_geolocation(m_os_denies_geolocation);
+        }
+        session.permission_manager->register_observer(*m_permission_manager_observer);
+        session.permission_manager->on_deadlines_changed = [this] { schedule_permission_expiry(); };
+        schedule_permission_expiry();
+    };
+    m_container_sessions->delete_data_of_removed_containers();
+}
+
+void Application::for_each_container_session(Function<void(BrowsingSession&, ContainerSessions::HasOwnPermissionDefaults)> const& callback)
+{
+    // NB: Permission defaults and expiry are first set up before the services that a container's session needs.
+    if (m_container_sessions)
+        m_container_sessions->for_each_session(callback);
+}
+
+void Application::for_each_container_permission_manager_with_own_defaults(Function<void(PermissionManager&)> const& callback)
+{
+    for_each_container_session([&](BrowsingSession& session, ContainerSessions::HasOwnPermissionDefaults has_own_permission_defaults) {
+        if (has_own_permission_defaults == ContainerSessions::HasOwnPermissionDefaults::Yes)
+            callback(*session.permission_manager);
+    });
 }
 
 void Application::did_connect_request_server_client(int client_id, BrowsingSession& session, RequestServer::SiteBinding site_binding)
@@ -1746,14 +1797,15 @@ bool Application::tabs_may_share_processes() const
         && tab_processes() != TabProcesses::PerTab;
 }
 
-ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(IsPrivate is_private)
+ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(BrowsingSession& session)
 {
     if (m_spare_web_content_process && !m_spare_web_content_process->is_open())
         m_spare_web_content_process = nullptr;
 
+    // NB: The spare process is one of the ordinary session, so no other session's tab may take it.
     RefPtr<WebContentClient> web_content_client;
-    if (is_private == IsPrivate::Yes) {
-        web_content_client = TRY(create_web_content_client(session_for_new_view(IsPrivate::Yes), allocate_page_id()));
+    if (&session != m_default_session.ptr()) {
+        web_content_client = TRY(create_web_content_client(session, allocate_page_id()));
     } else if (m_spare_web_content_process) {
         web_content_client = m_spare_web_content_process.release_nonnull();
         launch_spare_web_content_process();
@@ -1769,11 +1821,11 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::launch_web_content_process
     return create_web_content_client(session, allocate_page_id());
 }
 
-ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_frame_web_content_process(IsPrivate is_private, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
+ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_frame_web_content_process(BrowsingSession& session, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
 {
     auto page_id = allocate_page_id();
     auto initial_document_state_id = initial_history_entry.document_state.id;
-    auto client = TRY(create_web_content_client(session_for_new_view(is_private), page_id, root_navigable_id, initial_document_state_id, move(remote_navigables), move(initial_history_entry), system_visibility_state));
+    auto client = TRY(create_web_content_client(session, page_id, root_navigable_id, initial_document_state_id, move(remote_navigables), move(initial_history_entry), system_visibility_state));
     return ChildFrameWebContentProcess {
         .client = move(client),
         .page_id = page_id,
@@ -1984,6 +2036,7 @@ ErrorOr<void> Application::launch_services()
 
     m_default_session->blob_url_store = make<BlobURLStore>();
     m_default_session->cookie_jar->set_site_data_rules(m_settings->site_data_rules());
+    create_container_sessions();
 
     m_file_downloader.adopt_download_store({}, *m_download_store);
 
@@ -2875,6 +2928,14 @@ NonnullRefPtr<Core::Promise<Application::BrowsingDataSizes>> Application::estima
             sizes.site_data_size_since_requested_time = cookie_sizes.since_requested_time + storage_sizes.since_requested_time;
             sizes.total_site_data_size = cookie_sizes.total + storage_sizes.total;
 
+            // NB: A container whose session was not made in this run is not counted, and not cleared either.
+            for_each_container_session([&](BrowsingSession& session, auto) {
+                auto container_cookie_sizes = session.cookie_jar->estimate_storage_size_accessed_since(since);
+                auto container_storage_sizes = session.storage_jar->estimate_storage_size_accessed_since(since);
+                sizes.site_data_size_since_requested_time += container_cookie_sizes.since_requested_time + container_storage_sizes.since_requested_time;
+                sizes.total_site_data_size += container_cookie_sizes.total + container_storage_sizes.total;
+            });
+
             promise->resolve(sizes);
         })
         .when_rejected([promise](Error& error) {
@@ -2921,6 +2982,12 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
             private_session->storage_jar->remove_items_accessed_since(options.since);
             private_session->hsts_store->remove_policies_observed_since(options.since);
         }
+
+        for_each_container_session([&](BrowsingSession& session, auto) {
+            session.cookie_jar->expire_cookies_accessed_since(options.since);
+            session.storage_jar->remove_items_accessed_since(options.since);
+            session.hsts_store->remove_policies_observed_since(options.since);
+        });
     }
 
     if (did_change_history)
@@ -3123,6 +3190,7 @@ void Application::schedule_permission_expiry()
     consider(*m_default_session->permission_manager);
     if (auto private_session = m_private_session.strong_ref())
         consider(*private_session->permission_manager);
+    for_each_container_session([&](BrowsingSession& session, auto) { consider(*session.permission_manager); });
 
     if (!deadline.has_value()) {
         if (m_permission_expiry_timer)
@@ -3136,6 +3204,7 @@ void Application::schedule_permission_expiry()
             m_default_session->permission_manager->run_expiry();
             if (auto private_session = m_private_session.strong_ref())
                 private_session->permission_manager->run_expiry();
+            for_each_container_session([](BrowsingSession& session, auto) { session.permission_manager->run_expiry(); });
             schedule_permission_expiry();
         });
     }
@@ -3160,7 +3229,9 @@ void Application::site_data_settings_changed(Badge<ApplicationSettingsObserver>)
 void Application::update_os_location_authorization()
 {
     auto denied = m_geolocation_provider && m_geolocation_provider->authorization() == Core::GeolocationAuthorization::Denied;
+    m_os_denies_geolocation = denied;
     m_default_session->permission_manager->set_os_denies_geolocation(denied);
+    for_each_container_permission_manager_with_own_defaults([&](auto& manager) { manager.set_os_denies_geolocation(denied); });
 }
 
 Core::GeolocationAuthorization Application::geolocation_authorization()
@@ -3190,6 +3261,7 @@ void Application::update_permission_defaults()
         }();
 
         m_default_session->permission_manager->set_global_default(name, state);
+        for_each_container_permission_manager_with_own_defaults([&](auto& manager) { manager.set_global_default(name, state); });
     }
 }
 

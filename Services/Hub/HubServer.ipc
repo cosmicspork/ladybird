@@ -113,6 +113,7 @@ struct WebView::ProcessSnapshot {
 // What it takes to make a view, which the UI asks for when the user opens a tab.
 struct Hub::NewViewRequest {
     WebView::IsPrivate is_private;
+    Optional<u32> container_id;
     double device_pixel_ratio;
     double maximum_frames_per_second;
     Optional<u64> display_id;

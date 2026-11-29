@@ -15,9 +15,10 @@ namespace WebView {
 
 static u64 s_next_id { 1 };
 
-BrowsingSession::BrowsingSession(IsPrivate is_private)
+BrowsingSession::BrowsingSession(IsPrivate is_private, Optional<ContainerId> container_id)
     : m_id(s_next_id++)
     , m_is_private(is_private)
+    , m_container_id(container_id)
 {
 }
 
@@ -25,7 +26,7 @@ BrowsingSession::~BrowsingSession() = default;
 
 NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
 {
-    auto session = adopt_ref(*new BrowsingSession(is_private));
+    auto session = adopt_ref(*new BrowsingSession(is_private, {}));
 
     if (is_private == IsPrivate::Yes) {
         session->cookie_jar = CookieJar::create(IsPrivate::Yes);
@@ -35,6 +36,11 @@ NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
     }
 
     return session;
+}
+
+NonnullRefPtr<BrowsingSession> BrowsingSession::create_for_container(ContainerId container_id)
+{
+    return adopt_ref(*new BrowsingSession(IsPrivate::No, container_id));
 }
 
 }
