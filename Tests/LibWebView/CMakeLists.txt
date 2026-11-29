@@ -75,6 +75,7 @@ set(TEST_SOURCES
     TestAutocompleteRanker.cpp
     TestBackgroundNetworking.cpp
     TestCanonicalBrowsingContextGroup.cpp
+    TestContainerStore.cpp
     TestCookieJar.cpp
     TestCrashReportDiagnostics.cpp
     TestDownloadSegmentation.cpp
