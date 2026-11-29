@@ -83,6 +83,7 @@ set(SOURCES
     WebDriver/UserPrompt.cpp
     WebView/Attribute.cpp
     WebView/BrowsingBehavior.cpp
+    WebView/ContainerSiteAssignments.cpp
     WebView/ConsoleOutput.cpp
     WebView/ConsoleOutputBuffer.cpp
     WebView/Debugger.cpp
@@ -176,8 +177,9 @@ import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libwebcommon_rust FEA
 target_link_libraries(LibWebCommon PRIVATE libwebcommon_rust)
 target_link_libraries(libwebcommon_rust INTERFACE LibUnicode LibRegex)
 get_target_property(_libwebcommon_rust_lib libwebcommon_rust IMPORTED_LOCATION)
-set_property(SOURCE Fetch/Infrastructure/DataURL.cpp HTML/ScriptingPolicy.cpp MimeSniff/MimeType.cpp MimeSniff/Resource.cpp StorageAPI/SiteDataPolicy.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebcommon_rust_lib})
+set_property(SOURCE Fetch/Infrastructure/DataURL.cpp HTML/ScriptingPolicy.cpp MimeSniff/MimeType.cpp MimeSniff/Resource.cpp StorageAPI/SiteDataPolicy.cpp WebView/ContainerSiteAssignments.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebcommon_rust_lib})
 test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libwebcommon_rust)
+test_rust_crate(MANIFEST_PATH ContainerRules/Rust/Cargo.toml CRATE_NAME libwebcommon_container_rules_rust)
 test_rust_crate(MANIFEST_PATH ScriptPolicy/Rust/Cargo.toml CRATE_NAME libwebcommon_script_policy_rust)
 test_rust_crate(MANIFEST_PATH SiteDataPolicy/Rust/Cargo.toml CRATE_NAME libwebcommon_site_data_policy_rust)
 

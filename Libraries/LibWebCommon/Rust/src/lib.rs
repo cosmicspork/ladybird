@@ -13,6 +13,7 @@ mod rust_demangle;
 #[path = "../../../RustPanic.rs"]
 mod rust_panic;
 
+pub mod container_rules;
 pub mod fetch;
 pub mod html;
 pub mod infra;
