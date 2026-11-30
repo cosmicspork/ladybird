@@ -211,8 +211,13 @@ Optional<ByteString> build_curl_connect_to_entry(DNS::LookupResult const& dns_re
     return entry;
 }
 
-Requests::NetworkError curl_code_to_network_error(int code)
+Requests::NetworkError curl_code_to_network_error(int code, ThroughProxy through_proxy)
 {
+    // NB: With a proxy, the only server curl connects to is the proxy. CURLE_PROXY is a proxy that was reached and then
+    //     failed the handshake, or said that it could not reach the request's server.
+    if (through_proxy == ThroughProxy::Yes && (code == CURLE_COULDNT_CONNECT || code == CURLE_PROXY))
+        return Requests::NetworkError::UnableToConnectThroughProxy;
+
     switch (code) {
     case CURLE_COULDNT_RESOLVE_HOST:
         return Requests::NetworkError::UnableToResolveHost;

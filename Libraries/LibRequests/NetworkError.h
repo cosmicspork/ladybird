@@ -12,6 +12,8 @@ namespace Requests {
 
 enum class NetworkError {
     UnableToResolveProxy,
+    UnableToConnectThroughProxy,
+    BlockedByProxyConfiguration,
     UnableToResolveHost,
     UnableToConnect,
     TimeoutReached,
@@ -32,6 +34,10 @@ constexpr StringView network_error_to_string(NetworkError network_error)
     switch (network_error) {
     case NetworkError::UnableToResolveProxy:
         return "Unable to resolve proxy"sv;
+    case NetworkError::UnableToConnectThroughProxy:
+        return "Unable to connect through the proxy"sv;
+    case NetworkError::BlockedByProxyConfiguration:
+        return "The proxy settings cannot be used, so nothing may connect"sv;
     case NetworkError::UnableToResolveHost:
         return "Unable to resolve host"sv;
     case NetworkError::UnableToConnect:

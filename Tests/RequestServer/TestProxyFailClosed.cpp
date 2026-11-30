@@ -474,6 +474,21 @@ constexpr Array proxy_types {
 
 }
 
+TEST_CASE(failures_of_a_proxy_have_their_own_network_error)
+{
+    using RequestServer::ThroughProxy;
+
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_COULDNT_CONNECT) == Requests::NetworkError::UnableToConnect);
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_COULDNT_CONNECT, ThroughProxy::No) == Requests::NetworkError::UnableToConnect);
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_COULDNT_CONNECT, ThroughProxy::Yes) == Requests::NetworkError::UnableToConnectThroughProxy);
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_PROXY, ThroughProxy::Yes) == Requests::NetworkError::UnableToConnectThroughProxy);
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_COULDNT_RESOLVE_PROXY, ThroughProxy::Yes) == Requests::NetworkError::UnableToResolveProxy);
+
+    // What goes wrong beyond the proxy is reported as it is without one.
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_OPERATION_TIMEDOUT, ThroughProxy::Yes) == Requests::NetworkError::TimeoutReached);
+    EXPECT(RequestServer::curl_code_to_network_error(CURLE_PEER_FAILED_VERIFICATION, ThroughProxy::Yes) == Requests::NetworkError::SSLVerificationFailed);
+}
+
 TEST_CASE(requests_go_to_the_proxy_and_never_to_the_origin)
 {
     u64 request_id = 0;
@@ -579,6 +594,39 @@ TEST_CASE(nothing_is_resolved_for_a_client_while_a_proxy_is_set)
     EXPECT_EQ(resolved_addresses(4).size(), 1u);
 }
 
+TEST_CASE(unreachable_proxy_fails_requests_instead_of_connecting_directly)
+{
+    u64 request_id = 0;
+    for (auto type : proxy_types) {
+        TestRequestServer server;
+        LocalServer origin { Role::Origin };
+        server.set_proxy_configuration(configuration_with(unreachable_proxy(type)));
+
+        // Opening a connection ahead of a request must not reach the origin either. Nothing reports how that went, but
+        // the proxy has refused it by the time it has refused the request that follows.
+        server.ensure_connection(++request_id, origin.url());
+
+        server.start_request(++request_id, origin.url("/resource"sv));
+        EXPECT(server.wait_for_request_finished(request_id) == Requests::NetworkError::UnableToConnectThroughProxy);
+
+        EXPECT_EQ(origin.connection_count(), 0u);
+    }
+}
+
+TEST_CASE(unreachable_proxy_fails_websockets_instead_of_connecting_directly)
+{
+    u64 websocket_id = 0;
+    for (auto type : proxy_types) {
+        TestRequestServer server;
+        LocalServer origin { Role::Origin };
+        server.set_proxy_configuration(configuration_with(unreachable_proxy(type)));
+
+        server.websocket_connect(++websocket_id, origin.url("/socket"sv, "ws"sv));
+        EXPECT(!server.wait_for_websocket_closed(websocket_id));
+        EXPECT_EQ(origin.connection_count(), 0u);
+    }
+}
+
 TEST_CASE(websockets_go_to_the_proxy_and_never_to_the_origin)
 {
     u64 websocket_id = 0;
@@ -592,6 +640,37 @@ TEST_CASE(websockets_go_to_the_proxy_and_never_to_the_origin)
         server.wait_for_websocket_connected(websocket_id);
 
         EXPECT_EQ(proxy.websocket_count(), 1u);
+        EXPECT_EQ(origin.connection_count(), 0u);
+    }
+}
+
+TEST_CASE(proxy_that_stops_fails_later_requests_instead_of_connecting_directly)
+{
+    u64 request_id = 0;
+    for (auto type : { HTTP::Proxy::Type::HTTP, HTTP::Proxy::Type::SOCKS5Hostname }) {
+        TestRequestServer server;
+        LocalServer origin { Role::Origin };
+        LocalServer proxy { type == HTTP::Proxy::Type::HTTP ? Role::HTTPProxy : Role::SOCKS5Proxy };
+        server.set_proxy_configuration(configuration_with(proxy.as_proxy(type)));
+
+        // The first request leaves a connection to the proxy behind for the next one to use.
+        server.start_request(++request_id, origin.url("/resource"sv));
+        EXPECT(!server.wait_for_request_finished(request_id).has_value());
+        EXPECT_EQ(proxy.open_connection_count(), 1u);
+
+        proxy.stop();
+
+        // The request that finds the kept connection dead fails one way or another.
+        server.start_request(++request_id, origin.url("/resource"sv));
+        EXPECT(server.wait_for_request_finished(request_id).has_value());
+
+        // With that connection out of the way, the failure is the proxy's refusal.
+        server.start_request(++request_id, origin.url("/resource"sv));
+        EXPECT(server.wait_for_request_finished(request_id) == Requests::NetworkError::UnableToConnectThroughProxy);
+
+        server.websocket_connect(1, origin.url("/socket"sv, "ws"sv));
+        EXPECT(!server.wait_for_websocket_closed(1));
+
         EXPECT_EQ(origin.connection_count(), 0u);
     }
 }

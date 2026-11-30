@@ -1298,7 +1298,9 @@ void Request::handle_dns_lookup_state()
         resolve_proxy_host(m_proxy, weak_callback(*this, [proxy = m_proxy](auto& self, ErrorOr<void> result) {
             if (result.is_error()) {
                 dbgln("Request::handle_dns_lookup_state: Proxy lookup failed: {}", result.error());
-                self.m_network_error = Requests::NetworkError::UnableToResolveProxy;
+                self.m_network_error = proxy_configuration().blocks_all_requests()
+                    ? Requests::NetworkError::BlockedByProxyConfiguration
+                    : Requests::NetworkError::UnableToResolveProxy;
                 self.transition_to_state(State::Error);
                 return;
             }
@@ -1692,7 +1694,7 @@ void Request::handle_complete_state()
         }
 
         if (m_curl_result_code != CURLE_OK) {
-            m_network_error = curl_code_to_network_error(*m_curl_result_code);
+            m_network_error = curl_code_to_network_error(*m_curl_result_code, m_proxy.has_value() ? ThroughProxy::Yes : ThroughProxy::No);
 
             if (m_network_error == Requests::NetworkError::SSLVerificationFailed && m_aia_collector && m_aia_collector->rejected_self_signed_certificate_fingerprint.has_value()) {
                 m_network_error = Requests::NetworkError::SSLSelfSignedCertificate;
