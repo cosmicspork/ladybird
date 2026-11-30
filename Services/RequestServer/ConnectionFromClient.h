@@ -41,6 +41,7 @@ struct AIAFetch {
     ByteString url;
     ByteBuffer body;
     Vector<u64> request_ids;
+    Optional<HTTP::Proxy> proxy;
     curl_slist* resolve_list { nullptr };
 };
 
@@ -76,6 +77,10 @@ public:
     // Lets a bound client make requests for documents of frame_site under a top-level document of top_level_site. A
     // frame site of nothing stands for documents with opaque origins.
     void bind_to_site(Badge<ControlConnectionFromClient>, Utf16String const& top_level_site, Optional<Utf16String> const& frame_site);
+
+    // Ends whatever this client has on the network by a route that the proxy configuration no longer gives it, and
+    // closes the idle connections that were kept for reuse, which were all made under the previous configuration.
+    void proxy_configuration_changed(Badge<ControlConnectionFromClient>);
 
     void start_revalidation_request(Badge<Request>, HTTP::NetworkIsolationKey, ByteString method, URL::URL, NonnullRefPtr<HTTP::HeaderList> request_headers, ByteBuffer request_body, HTTP::Cookie::IncludeCredentials, HTTP::Cookie::SameSiteContext);
     void request_complete(Badge<Request>, Request const&);

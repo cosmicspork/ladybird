@@ -489,6 +489,37 @@ TEST_CASE(failures_of_a_proxy_have_their_own_network_error)
     EXPECT(RequestServer::curl_code_to_network_error(CURLE_PEER_FAILED_VERIFICATION, ThroughProxy::Yes) == Requests::NetworkError::SSLVerificationFailed);
 }
 
+TEST_CASE(route_is_current_only_under_the_configuration_that_gives_it)
+{
+    auto url = URL::Parser::basic_parse("http://example.com/"sv).release_value();
+    auto local_url = URL::Parser::basic_parse("http://localhost/"sv).release_value();
+
+    HTTP::Proxy proxy;
+    proxy.host = "proxy.example"sv;
+    proxy.port = 3128;
+    auto other_proxy = proxy;
+    other_proxy.type = HTTP::Proxy::Type::SOCKS5Hostname;
+
+    RequestServer::set_proxy_configuration({});
+    EXPECT(RequestServer::is_current_proxy_route(url, {}));
+    EXPECT(!RequestServer::is_current_proxy_route(url, proxy));
+
+    RequestServer::set_proxy_configuration(configuration_with(proxy, { "localhost"sv }));
+    EXPECT(RequestServer::is_current_proxy_route(url, proxy));
+    EXPECT(!RequestServer::is_current_proxy_route(url, {}));
+    EXPECT(!RequestServer::is_current_proxy_route(url, other_proxy));
+    // A host on the bypass list is reached directly, with or without the proxy.
+    EXPECT(RequestServer::is_current_proxy_route(local_url, {}));
+    EXPECT(!RequestServer::is_current_proxy_route(local_url, proxy));
+
+    RequestServer::set_proxy_configuration(HTTP::ProxyConfiguration::blocking_all_requests());
+    EXPECT(!RequestServer::is_current_proxy_route(url, {}));
+    EXPECT(!RequestServer::is_current_proxy_route(url, proxy));
+    EXPECT(!RequestServer::is_current_proxy_route(local_url, {}));
+
+    RequestServer::set_proxy_configuration({});
+}
+
 TEST_CASE(requests_go_to_the_proxy_and_never_to_the_origin)
 {
     u64 request_id = 0;
@@ -673,4 +704,170 @@ TEST_CASE(proxy_that_stops_fails_later_requests_instead_of_connecting_directly)
 
         EXPECT_EQ(origin.connection_count(), 0u);
     }
+}
+
+TEST_CASE(idle_connection_made_without_a_proxy_is_closed_when_one_is_set)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+    LocalServer proxy { Role::HTTPProxy };
+
+    server.start_request(1, origin.url("/resource"sv));
+    EXPECT(!server.wait_for_request_finished(1).has_value());
+    // The connection is kept for the next request to the origin.
+    EXPECT_EQ(origin.connection_count(), 1u);
+    EXPECT_EQ(origin.open_connection_count(), 1u);
+
+    server.set_proxy_configuration(configuration_with(proxy.as_proxy(HTTP::Proxy::Type::HTTP)));
+    server.spin_until([&] { return origin.open_connection_count() == 0; });
+    EXPECT_EQ(origin.open_connection_count(), 0u);
+
+    server.start_request(2, origin.url("/resource"sv));
+    EXPECT(!server.wait_for_request_finished(2).has_value());
+    EXPECT_EQ(proxy.request_heads().size(), 1u);
+    EXPECT_EQ(origin.connection_count(), 1u);
+    EXPECT_EQ(origin.request_heads().size(), 1u);
+}
+
+TEST_CASE(idle_connection_to_a_proxy_is_closed_when_the_proxy_is_changed)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+    LocalServer proxy { Role::HTTPProxy };
+    LocalServer other_proxy { Role::SOCKS5Proxy };
+    server.set_proxy_configuration(configuration_with(proxy.as_proxy(HTTP::Proxy::Type::HTTP)));
+
+    server.start_request(1, origin.url("/resource"sv));
+    EXPECT(!server.wait_for_request_finished(1).has_value());
+    EXPECT_EQ(proxy.open_connection_count(), 1u);
+
+    server.set_proxy_configuration(configuration_with(other_proxy.as_proxy(HTTP::Proxy::Type::SOCKS5Hostname)));
+    server.spin_until([&] { return proxy.open_connection_count() == 0; });
+    EXPECT_EQ(proxy.open_connection_count(), 0u);
+
+    server.start_request(2, origin.url("/resource"sv));
+    EXPECT(!server.wait_for_request_finished(2).has_value());
+    EXPECT_EQ(proxy.request_heads().size(), 1u);
+    EXPECT_EQ(other_proxy.request_heads().size(), 1u);
+    EXPECT_EQ(origin.connection_count(), 0u);
+}
+
+TEST_CASE(request_in_flight_fails_when_its_route_changes)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+    LocalServer proxy { Role::HTTPProxy };
+
+    // Without a proxy at first: the request is connected to the origin when the proxy is set.
+    server.start_request(1, origin.url("/slow"sv));
+    server.wait_for_response_headers(1);
+    EXPECT_EQ(origin.open_connection_count(), 1u);
+
+    server.set_proxy_configuration(configuration_with(proxy.as_proxy(HTTP::Proxy::Type::HTTP)));
+    EXPECT(server.wait_for_request_finished(1) == Requests::NetworkError::ProxyConfigurationChanged);
+    server.spin_until([&] { return origin.open_connection_count() == 0; });
+    EXPECT_EQ(origin.open_connection_count(), 0u);
+
+    // With the proxy: the request is connected to the proxy when the proxy is taken away.
+    server.start_request(2, origin.url("/slow"sv));
+    server.wait_for_response_headers(2);
+    EXPECT_EQ(proxy.open_connection_count(), 1u);
+
+    server.set_proxy_configuration({});
+    EXPECT(server.wait_for_request_finished(2) == Requests::NetworkError::ProxyConfigurationChanged);
+    server.spin_until([&] { return proxy.open_connection_count() == 0; });
+    EXPECT_EQ(proxy.open_connection_count(), 0u);
+
+    EXPECT_EQ(origin.connection_count(), 1u);
+}
+
+TEST_CASE(request_in_flight_carries_on_when_its_route_stays_the_same)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+    LocalServer proxy { Role::HTTPProxy };
+
+    server.start_request(1, origin.url("/slow"sv));
+    server.wait_for_response_headers(1);
+
+    // The origin is on the bypass list, so the request is still to be made directly.
+    server.set_proxy_configuration(configuration_with(proxy.as_proxy(HTTP::Proxy::Type::HTTP), { "127.0.0.1"sv }));
+
+    origin.finish_slow_responses();
+    EXPECT(!server.wait_for_request_finished(1).has_value());
+    EXPECT_EQ(origin.connection_count(), 1u);
+    EXPECT(proxy.request_heads().is_empty());
+}
+
+TEST_CASE(websocket_is_dropped_when_its_route_changes)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+    LocalServer proxy { Role::HTTPProxy };
+
+    server.websocket_connect(1, origin.url("/socket"sv, "ws"sv));
+    server.wait_for_websocket_connected(1);
+    EXPECT_EQ(origin.websocket_count(), 1u);
+    EXPECT_EQ(origin.open_connection_count(), 1u);
+
+    server.set_proxy_configuration(configuration_with(proxy.as_proxy(HTTP::Proxy::Type::HTTP)));
+    EXPECT(!server.wait_for_websocket_closed(1));
+    server.spin_until([&] { return origin.open_connection_count() == 0; });
+    EXPECT_EQ(origin.open_connection_count(), 0u);
+
+    // The next one goes to the proxy, and is dropped in turn when the proxy is taken away.
+    server.websocket_connect(2, origin.url("/socket"sv, "ws"sv));
+    server.wait_for_websocket_connected(2);
+    EXPECT_EQ(proxy.websocket_count(), 1u);
+
+    server.set_proxy_configuration({});
+    EXPECT(!server.wait_for_websocket_closed(2));
+    server.spin_until([&] { return proxy.open_connection_count() == 0; });
+    EXPECT_EQ(proxy.open_connection_count(), 0u);
+
+    EXPECT_EQ(origin.connection_count(), 1u);
+}
+
+TEST_CASE(websocket_stays_open_when_its_route_stays_the_same)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+    LocalServer proxy { Role::HTTPProxy };
+
+    server.websocket_connect(1, origin.url("/socket"sv, "ws"sv));
+    server.wait_for_websocket_connected(1);
+
+    server.set_proxy_configuration(configuration_with(proxy.as_proxy(HTTP::Proxy::Type::HTTP), { "127.0.0.1"sv }));
+
+    // A request through the event loop gives a wrongly dropped WebSocket the time to show.
+    server.start_request(1, origin.url("/resource"sv));
+    EXPECT(!server.wait_for_request_finished(1).has_value());
+    EXPECT_EQ(origin.open_connection_count(), 2u);
+}
+
+TEST_CASE(configuration_that_blocks_all_requests_lets_nothing_connect)
+{
+    TestRequestServer server;
+    LocalServer origin { Role::Origin };
+
+    server.start_request(1, origin.url("/slow"sv));
+    server.wait_for_response_headers(1);
+    server.websocket_connect(1, origin.url("/socket"sv, "ws"sv));
+    server.wait_for_websocket_connected(1);
+    EXPECT_EQ(origin.connection_count(), 2u);
+
+    server.set_proxy_configuration(HTTP::ProxyConfiguration::blocking_all_requests());
+
+    // What was connected is cut off.
+    EXPECT(server.wait_for_request_finished(1) == Requests::NetworkError::BlockedByProxyConfiguration);
+    EXPECT(!server.wait_for_websocket_closed(1));
+    server.spin_until([&] { return origin.open_connection_count() == 0; });
+    EXPECT_EQ(origin.open_connection_count(), 0u);
+
+    // And nothing connects anew.
+    server.start_request(2, origin.url("/resource"sv));
+    EXPECT(server.wait_for_request_finished(2) == Requests::NetworkError::BlockedByProxyConfiguration);
+    server.websocket_connect(2, origin.url("/socket"sv, "ws"sv));
+    EXPECT(!server.wait_for_websocket_closed(2));
+    EXPECT_EQ(origin.connection_count(), 2u);
 }

@@ -10,6 +10,7 @@
 #include <LibCore/Forward.h>
 #include <LibHTTP/Proxy.h>
 #include <LibRequests/NetworkUsage.h>
+#include <LibURL/URL.h>
 #include <LibWebSocket/Impl/WebSocketImpl.h>
 #include <RequestServer/IsPrivate.h>
 
@@ -28,6 +29,10 @@ public:
     static NonnullRefPtr<WebSocketImplCurl> create(CURLM*, IsPrivate);
 
     void set_proxy(Optional<HTTP::Proxy> proxy) { m_proxy = move(proxy); }
+
+    // Drops the connections of the multi handle whose route the proxy configuration no longer gives them. Nothing more
+    // is sent on them, a closing handshake included.
+    static void proxy_configuration_changed(CURLM*);
     void set_performance_origin(int client_id, u64 page_id) { m_performance_origin = { client_id, page_id, 0, 0 }; }
 
     virtual void connect(WebSocket::ConnectionInfo const&) override;
@@ -47,6 +52,7 @@ private:
 
     CURLM* m_multi_handle { nullptr };
     Optional<HTTP::Proxy> m_proxy;
+    Optional<URL::URL> m_url;
     Requests::NetworkUsage m_performance_origin;
     CURL* m_easy_handle { nullptr };
     NonnullRefPtr<AIACollector> m_aia_collector;

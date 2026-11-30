@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/HashTable.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/Notifier.h>
 #include <RequestServer/AIA.h>
@@ -22,14 +23,38 @@ NonnullRefPtr<WebSocketImplCurl> WebSocketImplCurl::create(CURLM* multi_handle, 
     return adopt_ref(*new WebSocketImplCurl(multi_handle, is_private));
 }
 
+static HashTable<WebSocketImplCurl*>& all_websocket_impls()
+{
+    static HashTable<WebSocketImplCurl*> impls;
+    return impls;
+}
+
 WebSocketImplCurl::WebSocketImplCurl(CURLM* multi_handle, IsPrivate is_private)
     : m_multi_handle(multi_handle)
     , m_aia_collector(make_ref_counted<AIACollector>(is_private))
 {
+    all_websocket_impls().set(this);
+}
+
+void WebSocketImplCurl::proxy_configuration_changed(CURLM* multi_handle)
+{
+    Vector<NonnullRefPtr<WebSocketImplCurl>> impls_to_drop;
+    for (auto* impl : all_websocket_impls()) {
+        if (impl->m_multi_handle == multi_handle && impl->m_url.has_value() && !is_current_proxy_route(*impl->m_url, impl->m_proxy))
+            impls_to_drop.append(*impl);
+    }
+
+    // The WebSocket that owns the connection takes this as the connection having dropped, and discards it.
+    for (auto& impl : impls_to_drop) {
+        if (impl->on_connection_error)
+            impl->on_connection_error();
+    }
 }
 
 WebSocketImplCurl::~WebSocketImplCurl()
 {
+    all_websocket_impls().remove(this);
+
     if (m_read_notifier)
         m_read_notifier->close();
     if (m_write_notifier)
@@ -72,6 +97,7 @@ void WebSocketImplCurl::connect(WebSocket::ConnectionInfo const& info)
     // FIXME: Add a header function to validate the Sec-WebSocket headers that curl currently doesn't validate
 
     auto const& url = info.url();
+    m_url = url;
 
     // Prevent curl from sending URL credentials in the handshake.
     auto url_without_credentials = url;

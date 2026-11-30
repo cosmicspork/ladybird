@@ -130,6 +130,7 @@ public:
     bool notify_retrieved_http_cookie(Badge<ControlConnectionFromClient>, u64 cookie_request_id, StringView cookie);
     bool notify_stored_response_cookies_and_hsts_policy(Badge<ControlConnectionFromClient>, u64 store_request_id);
     void notify_fetch_complete(Badge<ConnectionFromClient>, int result_code);
+    void proxy_configuration_changed(Badge<ConnectionFromClient>);
 
     // Tells the client how much of the request body has been sent.
     void did_send_request_body_bytes(u64 bytes_sent);
@@ -350,6 +351,8 @@ private:
 
     NonnullRefPtr<Resolver> m_resolver;
     RefPtr<DNS::LookupResult const> m_dns_result;
+    bool fail_if_proxy_route_is_not_current();
+
     bool m_proxy_host_resolved { false };
     Optional<HTTP::Proxy> m_resolved_proxy;
     Optional<HTTP::Proxy> m_proxy;

@@ -198,6 +198,9 @@ void ControlConnectionFromClient::set_use_system_dns()
 void ControlConnectionFromClient::set_proxy_configuration(HTTP::ProxyConfiguration proxy_configuration)
 {
     RequestServer::set_proxy_configuration(move(proxy_configuration));
+
+    for (auto& connection : m_connections)
+        connection.value->proxy_configuration_changed({});
 }
 
 void ControlConnectionFromClient::trust_certificate(ByteString host, u16 port, ByteString fingerprint)

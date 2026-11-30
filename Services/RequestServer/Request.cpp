@@ -737,8 +737,42 @@ void Request::notify_fetch_complete(Badge<ConnectionFromClient>, int result_code
     handle_fetch_complete(result_code);
 }
 
+// A request chooses its route, through a proxy or not, before its lookups. If the proxy configuration has changed since,
+// the request must not go on by that route: it is failed rather than sent again, as part of it may have been sent already.
+bool Request::fail_if_proxy_route_is_not_current()
+{
+    if (is_current_proxy_route(m_url, m_proxy))
+        return false;
+
+    dbgln_if(REQUESTSERVER_DEBUG, "Request[{}]: The proxy configuration no longer routes {} the way this request was going to reach it", m_request_id, m_url);
+
+    // NB: A transfer lease can keep this request alive after it fails, and curl would carry on with a transfer that is
+    //     left with it.
+    (void)detach_curl_handle_from_multi();
+
+    m_network_error = proxy_configuration().blocks_all_requests()
+        ? Requests::NetworkError::BlockedByProxyConfiguration
+        : Requests::NetworkError::ProxyConfigurationChanged;
+    transition_to_state(State::Error);
+    return true;
+}
+
+void Request::proxy_configuration_changed(Badge<ConnectionFromClient>)
+{
+    // NB: A request that has not handed a transfer to curl yet checks its route when it does. One whose transfer has
+    //     ended is no longer on the network, and only has to give the client the rest of what it received.
+    if (!m_curl_easy_handle_is_in_multi || m_curl_result_code.has_value())
+        return;
+    if (m_state == State::Connect || m_state == State::Fetch)
+        fail_if_proxy_route_is_not_current();
+}
+
 void Request::handle_fetch_complete(int result_code)
 {
+    // The request may have been failed, by a change of proxy configuration, while it waited to go on from here.
+    if (m_state == State::Error)
+        return;
+
     if (result_code == CURLE_OK && defer_until_response_cookies_and_hsts_policy_are_stored([this, result_code] { handle_fetch_complete(result_code); }))
         return;
 
@@ -1438,6 +1472,9 @@ bool Request::configure_certificate_verification()
 
 void Request::handle_connect_state()
 {
+    if (fail_if_proxy_route_is_not_current())
+        return;
+
     m_curl_easy_handle = curl_easy_init();
     if (!m_curl_easy_handle) {
         dbgln("Request::handle_connect_state: Failed to initialize curl easy handle");
@@ -1480,6 +1517,9 @@ void Request::handle_connect_state()
 void Request::handle_fetch_state()
 {
     dbgln_if(REQUESTSERVER_DEBUG, "RequestServer: DNS lookup successful");
+
+    if (fail_if_proxy_route_is_not_current())
+        return;
 
     m_curl_easy_handle = curl_easy_init();
     if (!m_curl_easy_handle) {
