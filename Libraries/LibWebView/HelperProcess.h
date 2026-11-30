@@ -66,6 +66,10 @@ WEBVIEW_API ErrorOr<NonnullRefPtr<ImageDecoderControlClient>> launch_image_decod
 // helper the renderer had before. The helper exits once that renderer's end of the transport is gone.
 WEBVIEW_API ErrorOr<IPC::TransportHandle> launch_webrtc_client_process(WebContentClient&);
 
+// Ends every WebRTCClient. A helper keeps the network access that it was launched with, so this is for when a change of
+// proxy settings takes that access away or gives it back. A renderer asks for a new helper when it next needs one.
+WEBVIEW_API void terminate_webrtc_client_processes();
+
 struct RequestServerClientConnection {
     IPC::TransportHandle handle;
     int client_id { -1 };
