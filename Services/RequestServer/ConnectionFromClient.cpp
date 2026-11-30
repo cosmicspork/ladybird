@@ -719,6 +719,9 @@ void ConnectionFromClient::start_aia_fetch(ByteString const& url, ByteString con
     set_option(CURLOPT_WRITEFUNCTION, aia_write_body);
     set_option(CURLOPT_WRITEDATA, fetch.ptr());
     set_option(CURLOPT_PROXY, proxy.has_value() ? proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     curl_slist* resolve_list = nullptr;
     for (auto const& entry : { move(resolve_entry), curl_resolve_entry_for_proxy(proxy) }) {

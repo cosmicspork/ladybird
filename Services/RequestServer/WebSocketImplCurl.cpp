@@ -83,6 +83,9 @@ void WebSocketImplCurl::connect(WebSocket::ConnectionInfo const& info)
     set_option(CURLOPT_PROTOCOLS_STR, "ws,wss");
     set_option(CURLOPT_CONNECTTIMEOUT, s_connect_timeout_seconds);
     set_option(CURLOPT_PROXY, m_proxy.has_value() ? m_proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     if (auto root_certs = info.root_certificates_path(); root_certs.has_value())
         set_option(CURLOPT_CAINFO, root_certs->characters());

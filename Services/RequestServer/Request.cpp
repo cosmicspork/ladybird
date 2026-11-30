@@ -1462,6 +1462,9 @@ void Request::handle_connect_state()
     set_option(CURLOPT_CONNECTTIMEOUT, s_connect_timeout_seconds);
     set_option(CURLOPT_CONNECT_ONLY, 1L);
     set_option(CURLOPT_PROXY, m_proxy.has_value() ? m_proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     // Pre-populate the multi's hostcache so libcurl skips its threaded resolver entirely.
     set_curl_resolve_list(m_dns_result ? build_curl_resolve_list(*m_dns_result, m_url.serialized_host(), m_url.port_or_default()) : Optional<ByteString> {});
@@ -1633,6 +1636,9 @@ void Request::handle_fetch_state()
     }
 
     set_option(CURLOPT_PROXY, m_proxy.has_value() ? m_proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     set_curl_resolve_list(m_dns_result ? build_curl_resolve_list(*m_dns_result, connect_host(), connect_port()) : Optional<ByteString> {});
 
