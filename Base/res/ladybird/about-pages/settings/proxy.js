@@ -51,7 +51,7 @@ function loadProxySettings() {
         control.disabled = !!PROXY_SETTINGS.forcedBy;
     }
 
-    if (PROXY_SETTINGS.error && proxyMode.value === "manual") {
+    if (PROXY_SETTINGS.error && (proxyMode.value === "manual" || PROXY_SETTINGS.forcedBy === "environment")) {
         proxyError.textContent = PROXY_SETTINGS.forcedBy
             ? PROXY_SETTINGS.error
             : `${PROXY_SETTINGS.error} Nothing is loaded from the network until this is corrected.`;

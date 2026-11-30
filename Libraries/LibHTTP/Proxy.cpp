@@ -156,11 +156,13 @@ ProxyConfiguration ProxyConfiguration::from_environment(EnvironmentLookup const&
         return {};
     };
 
+    bool names_unusable_proxy = false;
     auto proxy_from = [&](std::initializer_list<StringView> names) -> Optional<Proxy> {
         if (auto value = first_set(names); value.has_value()) {
             if (auto proxy = Proxy::parse(*value); proxy.has_value())
                 return proxy;
-            dbgln("Ignoring invalid proxy '{}'", *value);
+            dbgln("Blocking all requests, as '{}' is not a proxy that can be used", *value);
+            names_unusable_proxy = true;
         }
         return {};
     };
@@ -175,6 +177,11 @@ ProxyConfiguration ProxyConfiguration::from_environment(EnvironmentLookup const&
         for (auto entry : value->split_view_if([](char c) { return c == ',' || is_ascii_space(c); }))
             no_proxy.append(entry.to_byte_string().to_lowercase());
     }
+
+    // A variable that is set asks for a proxy. Leaving it out because it cannot be parsed would connect directly, which
+    // is the opposite of what it asks for.
+    if (names_unusable_proxy)
+        return blocking_all_requests();
 
     return ProxyConfiguration {
         http_proxy.has_value() ? move(http_proxy) : all_proxy,

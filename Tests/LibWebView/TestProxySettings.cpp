@@ -179,6 +179,22 @@ TEST_CASE(the_environment_wins_over_saved_settings)
     EXPECT(!WebView::resolve_proxy_settings(manual_proxy("http"sv, "proxy.example"sv, 3128), environment, false).error.has_value());
 }
 
+TEST_CASE(an_environment_that_cannot_be_used_blocks_all_requests)
+{
+    auto environment = environment_with({ { "all_proxy"sv, "socks5h://tor.example:port"sv } });
+
+    // No saved setting may turn a proxy that was asked for, and cannot be used, into direct connections.
+    ProxySettings none;
+    none.mode = ProxySettings::Mode::None;
+    for (auto const& saved : { ProxySettings {}, none, manual_proxy("http"sv, "proxy.example"sv, 3128), manual_proxy("bogus"sv, ""sv, 0) }) {
+        auto resolved = WebView::resolve_proxy_settings(saved, environment, false);
+        EXPECT_EQ(resolved.forced_by, ProxySettingsForcedBy::Environment);
+        EXPECT(resolved.configuration.blocks_all_requests());
+        EXPECT(resolved.error.has_value());
+        EXPECT(resolved.error->contains("environment variable"sv));
+    }
+}
+
 TEST_CASE(the_command_line_wins_over_saved_settings)
 {
     // With --proxy-autoconfig-url, the saved proxy must not be handed to RequestServer.

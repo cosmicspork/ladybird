@@ -45,6 +45,7 @@ class ProxyConfiguration {
 public:
     using EnvironmentLookup = Function<Optional<StringView>(StringView)>;
 
+    // NB: A variable that names a proxy that cannot be parsed gives a configuration that blocks all requests.
     static ProxyConfiguration from_environment();
     static ProxyConfiguration from_environment(EnvironmentLookup const&);
 
