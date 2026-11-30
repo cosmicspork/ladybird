@@ -12,6 +12,7 @@
 #include <LibCore/TCPServer.h>
 #include <LibCore/Timer.h>
 #include <LibCrypto/Hash/Hash.h>
+#include <LibHTTP/Cache/DiskCache.h>
 #include <LibHTTP/Proxy.h>
 #include <LibIPC/Transport.h>
 #include <LibRequests/NetworkError.h>
