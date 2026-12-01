@@ -9,6 +9,7 @@
 #include <LibURL/Origin.h>
 #include <LibURL/Parser.h>
 #include <LibURL/PublicSuffixData.h>
+#include <LibURL/Site.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/RustFFI.h>
 #include <LibWebCommon/StorageAPI/SiteDataPolicy.h>
@@ -176,6 +177,36 @@ SiteDataAccess SiteDataRules::cookie_access(StringView top_level_site, bool is_t
     }
 
     VERIFY_NOT_REACHED();
+}
+
+SiteDataAccess SiteDataRules::storage_access(StringView top_level_site, bool is_third_party) const
+{
+    switch (FFI::site_data_policy_rules_storage_access(m_rules, top_level_site.bytes(), is_third_party)) {
+    case to_underlying(SiteDataAccess::Denied):
+        return SiteDataAccess::Denied;
+    case to_underlying(SiteDataAccess::FirstParty):
+        return SiteDataAccess::FirstParty;
+    case to_underlying(SiteDataAccess::Partitioned):
+        return SiteDataAccess::Partitioned;
+    }
+
+    VERIFY_NOT_REACHED();
+}
+
+SiteDataAccess SiteDataRules::storage_access(URL::Origin const& top_level_origin, URL::Origin const& origin, bool has_cross_site_ancestor) const
+{
+    // NB: A top-level document of an opaque origin is of no site, which no exception is for, and which only the
+    //     document's own origin is of.
+    auto top_level_site = URL::Site::serialize_for_partitioning(top_level_origin);
+    auto is_same_site = top_level_site.has_value()
+        ? URL::Site::serialize_for_partitioning(origin) == top_level_site
+        : top_level_origin.is_same_origin(origin);
+
+    // NB: Like the cookie jar, a context with an ancestor of another site is third-party even under its own site.
+    auto is_third_party = has_cross_site_ancestor || !is_same_site;
+
+    auto serialized_top_level_site = top_level_site.has_value() ? top_level_site->to_utf8() : String {};
+    return storage_access(serialized_top_level_site.bytes_as_string_view(), is_third_party);
 }
 
 }

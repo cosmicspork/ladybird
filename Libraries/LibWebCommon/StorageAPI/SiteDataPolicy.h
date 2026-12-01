@@ -86,6 +86,16 @@ public:
     // is not of the site of that document, or that has an ancestor of another site.
     SiteDataAccess cookie_access(StringView top_level_site, bool is_third_party) const;
 
+    // The storage other than cookies a context uses on pages whose top-level document is of the site: what is kept by
+    // storage key, such as localStorage and IndexedDB. It is denied where cookies are. It is not partitioned by the
+    // top-level site, so the answer is never SiteDataAccess::Partitioned.
+    SiteDataAccess storage_access(StringView top_level_site, bool is_third_party) const;
+
+    // The same, for a context of the origin in a page whose top-level document is of the top-level origin. The
+    // context is a third party if it is of another site than that document, or has an ancestor of another site. Every
+    // process that decides whether an environment may use storage asks this, so they all decide alike.
+    SiteDataAccess storage_access(URL::Origin const& top_level_origin, URL::Origin const& origin, bool has_cross_site_ancestor) const;
+
 private:
     void rebuild();
 

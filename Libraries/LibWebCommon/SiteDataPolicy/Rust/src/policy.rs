@@ -59,6 +59,19 @@ impl Policy {
             (Self::Allow, Party::Third) => Access::Partitioned,
         }
     }
+
+    /// The storage other than cookies a context of the given party uses under this policy: `localStorage`,
+    /// `sessionStorage`, IndexedDB, the Cache API and whatever else is kept by storage key.
+    ///
+    /// A context that is denied cookies is denied storage too, so that a site cannot keep in one what the user stopped
+    /// it keeping in the other. Storage is not partitioned by the top-level site yet, so a third party that may use
+    /// storage uses what its site keeps as a first party, where it would use a partition of its cookies.
+    pub fn storage_access(self, party: Party) -> Access {
+        match self.cookie_access(party) {
+            Access::Denied => Access::Denied,
+            Access::FirstParty | Access::Partitioned => Access::FirstParty,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -92,6 +105,25 @@ mod tests {
     fn block_denies_both_parties() {
         assert_eq!(Policy::Block.cookie_access(Party::First), Access::Denied);
         assert_eq!(Policy::Block.cookie_access(Party::Third), Access::Denied);
+    }
+
+    #[test]
+    fn storage_is_denied_exactly_where_cookies_are() {
+        for policy in POLICIES {
+            for party in [Party::First, Party::Third] {
+                assert_eq!(
+                    policy.storage_access(party) == Access::Denied,
+                    policy.cookie_access(party) == Access::Denied
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn storage_is_not_partitioned() {
+        assert_eq!(Policy::Allow.storage_access(Party::First), Access::FirstParty);
+        assert_eq!(Policy::Allow.storage_access(Party::Third), Access::FirstParty);
+        assert_eq!(Policy::BlockThirdParty.storage_access(Party::First), Access::FirstParty);
     }
 
     #[test]
