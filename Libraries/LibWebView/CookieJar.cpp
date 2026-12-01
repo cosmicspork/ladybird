@@ -17,8 +17,10 @@
 #include <LibURL/PublicSuffixData.h>
 #include <LibURL/Site.h>
 #include <LibURL/URL.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CookieJar.h>
 #include <LibWebView/ViewImplementation.h>
+#include <LibWebView/WebContentClient.h>
 
 namespace WebView {
 
@@ -99,6 +101,14 @@ void CookieJar::set_site_data_rules(Web::StorageAPI::SiteDataRules rules)
     // NB: A document keeps the cookies it read until it hears that the cookies of its domain changed.
     ViewImplementation::for_each_view([](ViewImplementation& view) {
         view.notify_cookie_access_changed();
+        return IterationDecision::Continue;
+    });
+
+    // NB: A process of this jar's session decides by the rules itself for the storage it keeps, and before it asks
+    //     the browser process for the storage that is kept here.
+    WebContentClient::for_each_client([&](WebContentClient& client) {
+        if (client.session().cookie_jar.ptr() == this)
+            client.async_set_site_data_settings(m_site_data_rules.default_policy(), m_site_data_rules.site_policies());
         return IterationDecision::Continue;
     });
 }

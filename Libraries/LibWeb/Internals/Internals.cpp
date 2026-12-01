@@ -126,6 +126,7 @@
 #include <LibWeb/PermissionsAPI/PermissionStore.h>
 #include <LibWeb/PermissionsAPI/Permissions.h>
 #include <LibWeb/PictureInPicture/PictureInPictureController.h>
+#include <LibWeb/StorageAPI/SiteDataSettings.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/StyleValueRustFFI.h>
 #include <LibWeb/WebDriver/Actions.h>
@@ -1480,6 +1481,9 @@ WebIDL::ExceptionOr<void> Internals::set_site_data_policy_for_site(Utf16String c
             return WebIDL::SimpleException { .type = WebIDL::SimpleExceptionType::TypeError, .message = Utf16String::formatted("Not a site data policy: '{}'", *policy) };
     }
 
+    // NB: The browser process changes the rules of the browsing session, and sends them to every process of the
+    //     session. This process changes its own copy now, since that message may come after the caller goes on.
+    StorageAPI::SiteDataSettings::the().set_site_policy_for_testing(*normalized_site, parsed_policy);
     page().client().page_did_set_site_data_policy_for_site_for_testing(normalized_site.release_value(), parsed_policy);
     return {};
 }

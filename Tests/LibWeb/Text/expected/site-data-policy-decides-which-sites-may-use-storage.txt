@@ -1,0 +1,90 @@
+A site without an exception:
+  The page:
+    localStorage is empty
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+  A frame of another site:
+    localStorage is empty
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+A site, before it has an exception:
+  The page:
+    localStorage is empty
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+  A frame of another site:
+    localStorage has its item
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+The same site, now that it blocks the site data of third parties:
+  The page:
+    localStorage has its item
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+  A frame of another site:
+    localStorage throws SecurityError
+    sessionStorage throws SecurityError
+    indexedDB throws SecurityError
+    indexedDB.databases() throws SecurityError
+    navigator.storage.estimate() throws TypeError
+    indexedDB in a worker throws SecurityError
+The same site, now that it blocks site data:
+  The page:
+    localStorage throws SecurityError
+    sessionStorage throws SecurityError
+    indexedDB throws SecurityError
+    indexedDB.databases() throws SecurityError
+    navigator.storage.estimate() throws TypeError
+    indexedDB in a worker throws SecurityError
+  A frame of another site:
+    localStorage throws SecurityError
+    sessionStorage throws SecurityError
+    indexedDB throws SecurityError
+    indexedDB.databases() throws SecurityError
+    navigator.storage.estimate() throws TypeError
+    indexedDB in a worker throws SecurityError
+The same site, now that it allows site data:
+  The page:
+    localStorage has its item
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+  A frame of another site:
+    localStorage has its item
+    sessionStorage is empty
+    indexedDB opens
+    indexedDB.databases() resolves
+    navigator.storage.estimate() resolves
+    indexedDB in a worker opens
+Another site that blocks site data:
+  The page:
+    localStorage throws SecurityError
+    sessionStorage throws SecurityError
+    indexedDB throws SecurityError
+    indexedDB.databases() throws SecurityError
+    navigator.storage.estimate() throws TypeError
+    indexedDB in a worker throws SecurityError
+  A frame of another site:
+    localStorage throws SecurityError
+    sessionStorage throws SecurityError
+    indexedDB throws SecurityError
+    indexedDB.databases() throws SecurityError
+    navigator.storage.estimate() throws TypeError
+    indexedDB in a worker throws SecurityError

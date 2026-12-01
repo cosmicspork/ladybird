@@ -1221,6 +1221,10 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
     if (m_content_blocker_list_buffer.has_value())
         client->async_set_content_blockers(*m_content_blocker_list_buffer);
 
+    // NB: A process is told the rules for site data of its session when they are not the ones it starts with.
+    if (auto const& rules = session.cookie_jar->site_data_rules(); !rules.allow_everything())
+        client->async_set_site_data_settings(rules.default_policy(), rules.site_policies());
+
     m_web_content_clients.set(client);
     return client;
 }

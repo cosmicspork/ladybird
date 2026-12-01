@@ -31,7 +31,9 @@ Optional<StorageKey> obtain_a_storage_key(URL::Origin const& origin)
     if (key.origin.is_opaque())
         return {};
 
-    // FIXME: 3. If the user has disabled storage, then return failure.
+    // 3. If the user has disabled storage, then return failure.
+    // NB: The caller decides this before it asks for the key, as the user's rules for site data go by the page the
+    //     environment is in. See SiteDataRules::storage_access().
 
     // 4. Return key.
     return key;
