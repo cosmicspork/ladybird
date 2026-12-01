@@ -126,6 +126,30 @@ pub unsafe extern "C" fn site_data_policy_rules_cookie_access(
     })
 }
 
+/// The storage other than cookies a context uses on pages whose top-level document is of the serialized site, as a
+/// value of `Web::StorageAPI::SiteDataAccess`. `is_third_party` says that the context is not of the site of that
+/// document.
+///
+/// # Safety
+///
+/// `rules` must be a pointer `site_data_policy_rules_create` returned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn site_data_policy_rules_storage_access(
+    rules: *const SiteDataPolicyRules,
+    top_level_site: Span<'_, u8>,
+    is_third_party: bool,
+) -> u8 {
+    abort_on_panic(|| {
+        // SAFETY: The caller passes a pointer from `site_data_policy_rules_create`.
+        let rules = unsafe { &*rules };
+        let party = if is_third_party { Party::Third } else { Party::First };
+        let access: Access = rules
+            .0
+            .storage_access(as_str(top_level_site).unwrap_or_default(), party);
+        access as u8
+    })
+}
+
 /// Whether an exception can be for the host: it is a host in the spelling a URL parser serializes one in.
 #[unsafe(no_mangle)]
 pub extern "C" fn site_data_policy_is_site_host(host: Span<'_, u8>) -> bool {

@@ -7,6 +7,7 @@
 #include <LibURL/RustIntegration.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/StorageAPI/SiteDataSettings.h>
 #include <LibWeb/StorageAPI/StorageKey.h>
 
 namespace Web::StorageAPI {
@@ -17,7 +18,13 @@ Optional<StorageKey> obtain_a_storage_key(HTML::Environment const& environment)
     // 1. Let key be the result of running obtain a storage key for non-storage purposes with environment.
     auto key = obtain_a_storage_key_for_non_storage_purposes(environment);
 
-    // 2-4. The rest is the same for every origin; see the overload taking one.
+    // 3. If the user has disabled storage, then return failure.
+    // NB: The user's rules for site data say so, by the page the environment is in. Steps 2 and 3 both fail, so their
+    //     order does not matter.
+    if (!SiteDataSettings::the().allows_storage_in(environment))
+        return {};
+
+    // 2, 4. The rest is the same for every origin; see the overload taking one.
     return obtain_a_storage_key(key.origin);
 }
 

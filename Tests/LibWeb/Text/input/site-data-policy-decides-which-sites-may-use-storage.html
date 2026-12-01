@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<script>
+    // The user's rules for site data are found by the site of the top-level document. Where they deny a context its
+    // cookies, they deny it storage too: obtaining a storage key fails, so the storage APIs throw as they do where the
+    // user has disabled storage. Blocking deletes nothing.
+    asyncTest(async done => {
+        const server = httpTestServer();
+        const runId = crypto.randomUUID();
+        const widgetSite = uniqueLocalhostHostname("widget-site");
+        const strictSite = uniqueLocalhostHostname("strict-site");
+        const plainSite = uniqueLocalhostHostname("plain-site");
+        const blockedSite = uniqueLocalhostHostname("blocked-site");
+
+        const echo = async (host, path, response) => {
+            const url = new URL(
+                await server.createEcho("GET", `/site-data-storage/${runId}/${path}`, { status: 200, ...response })
+            );
+            url.hostname = host;
+            return url.href;
+        };
+
+        // A page that tries each kind of storage, reports what came of it, and then shows a frame, if it is given one.
+        const storagePage = async (host, name, frameURL) => {
+            const script = `(async () => {
+                const results = [];
+                const attempt = async (label, use) => {
+                    try {
+                        results.push(label + " " + (await use()));
+                    } catch (error) {
+                        results.push(label + " throws " + error.name);
+                    }
+                };
+
+                const useWebStorage = storage => {
+                    const state = storage.getItem("visited") === null ? "is empty" : "has its item";
+                    storage.setItem("visited", "yes");
+                    return state;
+                };
+                const openDatabase = scope =>
+                    new Promise((resolve, reject) => {
+                        const request = scope.indexedDB.open("site-data-storage");
+                        request.onsuccess = () => {
+                            request.result.close();
+                            resolve("opens");
+                        };
+                        request.onerror = () => reject(request.error);
+                    });
+
+                await attempt("localStorage", () => useWebStorage(localStorage));
+                await attempt("sessionStorage", () => useWebStorage(sessionStorage));
+                await attempt("indexedDB", () => openDatabase(self));
+                await attempt("indexedDB.databases()", async () => {
+                    await indexedDB.databases();
+                    return "resolves";
+                });
+                await attempt("navigator.storage.estimate()", async () => {
+                    await navigator.storage.estimate();
+                    return "resolves";
+                });
+                await attempt("indexedDB in a worker", () => {
+                    const source = "try { const request = indexedDB.open('site-data-storage');"
+                        + " request.onsuccess = () => { request.result.close(); postMessage('opens'); };"
+                        + " request.onerror = () => postMessage('fails with ' + request.error.name);"
+                        + " } catch (error) { postMessage('throws ' + error.name); }";
+                    const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+                    return new Promise(resolve => {
+                        worker.onmessage = event => {
+                            worker.terminate();
+                            resolve(event.data);
+                        };
+                    });
+                });
+
+                (window.opener ?? window.top.opener).postMessage({ name: ${JSON.stringify(name)}, results }, "*");
+                if (${JSON.stringify(frameURL)}) {
+                    const iframe = document.createElement("iframe");
+                    iframe.src = ${JSON.stringify(frameURL)};
+                    document.body.appendChild(iframe);
+                }
+            })();`;
+            return echo(host, `${name}/page.html`, {
+                headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
+                body: `<!DOCTYPE html><body><script>${script}<\/script>`,
+            });
+        };
+
+        const waitForReport = name =>
+            new Promise(resolve => {
+                window.addEventListener("message", function listener(event) {
+                    if (event.data?.name !== name)
+                        return;
+                    window.removeEventListener("message", listener);
+                    resolve(event.data.results);
+                });
+            });
+
+        const printReport = (who, results) => {
+            println(`  ${who}:`);
+            for (const result of results)
+                println(`    ${result}`);
+        };
+
+        // Opens a page of the site with a frame of the widget site, and prints what each of the two reports.
+        const visit = async (site, name) => {
+            const pageReport = waitForReport(`${name}-page`);
+            const frameReport = waitForReport(`${name}-frame`);
+            const frameURL = await storagePage(widgetSite, `${name}-frame`, null);
+            const popup = window.open(await storagePage(site, `${name}-page`, frameURL));
+            printReport("The page", await pageReport);
+            printReport("A frame of another site", await frameReport);
+            popup.close();
+        };
+
+        try {
+            println("A site without an exception:");
+            await visit(plainSite, "plain");
+
+            println("A site, before it has an exception:");
+            await visit(strictSite, "before");
+
+            internals.setSiteDataPolicyForSite(strictSite, "block-third-party");
+            println("The same site, now that it blocks the site data of third parties:");
+            await visit(strictSite, "strict");
+
+            internals.setSiteDataPolicyForSite(strictSite, "block");
+            println("The same site, now that it blocks site data:");
+            await visit(strictSite, "blocked");
+
+            internals.setSiteDataPolicyForSite(strictSite, "allow");
+            println("The same site, now that it allows site data:");
+            await visit(strictSite, "allowed");
+
+            internals.setSiteDataPolicyForSite(blockedSite, "block");
+            println("Another site that blocks site data:");
+            await visit(blockedSite, "other-blocked");
+        } finally {
+            internals.setSiteDataPolicyForSite(strictSite, null);
+            internals.setSiteDataPolicyForSite(blockedSite, null);
+        }
+
+        done();
+    });
+</script>

@@ -414,6 +414,16 @@ Optional<String> WebContentPage::canonical_storage_key(Web::HTML::EnvironmentId 
     auto environment = hosted_environment(environment_id);
     if (!environment.has_value())
         return {};
+
+    // NB: This is step 3 of "obtain a storage key", "if the user has disabled storage, then return failure". The
+    //     page's process decides the same by the rules it was sent, and is not taken at its word.
+    if (auto const& rules = client().session().cookie_jar->site_data_rules(); !rules.allow_everything()) {
+        auto top_level_origin = environment->top_level_origin().value_or(environment->origin());
+        auto has_cross_site_ancestor = hosted_environment_has_cross_site_ancestor(environment_id).value_or(true);
+        if (rules.storage_access(top_level_origin, environment->origin(), has_cross_site_ancestor) == Web::StorageAPI::SiteDataAccess::Denied)
+            return {};
+    }
+
     auto storage_key = obtain_a_storage_key(*environment);
     if (!storage_key.has_value())
         return {};

@@ -101,6 +101,7 @@
 #include <LibWeb/Platform/FontPlugin.h>
 #include <LibWeb/Platform/RemoteImageCodecPlugin.h>
 #include <LibWeb/Selection/Selection.h>
+#include <LibWeb/StorageAPI/SiteDataSettings.h>
 #include <LibWeb/UIEvents/InputTypes.h>
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Infra/Strings.h>
@@ -3498,6 +3499,11 @@ void ConnectionFromClient::set_autoplay_settings(Web::PageId, Web::HTML::Autopla
 void ConnectionFromClient::set_scripting_settings(Web::PageId, Web::HTML::ScriptingPolicy policy, OrderedHashMap<String, Web::HTML::ScriptingPolicy> site_policies)
 {
     Web::HTML::ScriptingSettings::the().set_policy(policy, move(site_policies));
+}
+
+void ConnectionFromClient::set_site_data_settings(Web::StorageAPI::SiteDataPolicy policy, OrderedHashMap<String, Web::StorageAPI::SiteDataPolicy> site_policies)
+{
+    Web::StorageAPI::SiteDataSettings::the().set_rules(policy, move(site_policies));
 }
 
 void ConnectionFromClient::set_preferred_color_scheme(Web::PageId page_id, Web::CSS::PreferredColorScheme color_scheme)

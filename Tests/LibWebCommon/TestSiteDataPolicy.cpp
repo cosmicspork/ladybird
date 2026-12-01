@@ -79,6 +79,8 @@ TEST_CASE(default_rules_allow_everything)
     EXPECT_EQ(rules.policy_for_top_level_site("https://example.com"sv), SiteDataPolicy::Allow);
     EXPECT_EQ(rules.cookie_access("https://example.com"sv, false), SiteDataAccess::FirstParty);
     EXPECT_EQ(rules.cookie_access("https://example.com"sv, true), SiteDataAccess::Partitioned);
+    EXPECT_EQ(rules.storage_access("https://example.com"sv, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access("https://example.com"sv, true), SiteDataAccess::FirstParty);
 }
 
 TEST_CASE(rules_decide_by_the_top_level_site)
@@ -100,6 +102,60 @@ TEST_CASE(rules_decide_by_the_top_level_site)
     EXPECT_EQ(rules.cookie_access("https://news.example"sv, true), SiteDataAccess::Denied);
     EXPECT_EQ(rules.cookie_access("https://shop.example"sv, true), SiteDataAccess::Partitioned);
     EXPECT_EQ(rules.cookie_access("https://tracker.example"sv, false), SiteDataAccess::Denied);
+
+    EXPECT_EQ(rules.storage_access("https://news.example"sv, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access("https://news.example"sv, true), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access("https://shop.example"sv, true), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access("https://tracker.example"sv, false), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access("https://tracker.example"sv, true), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access(""sv, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access(""sv, true), SiteDataAccess::Denied);
+}
+
+TEST_CASE(storage_access_tells_the_parties_apart_by_their_origins)
+{
+    OrderedHashMap<String, SiteDataPolicy> exceptions;
+    exceptions.set("blocked.example"_string, SiteDataPolicy::Block);
+    exceptions.set("open.example"_string, SiteDataPolicy::Allow);
+    SiteDataRules rules { SiteDataPolicy::BlockThirdParty, move(exceptions) };
+
+    auto origin = [](StringView url) { return URL::Parser::basic_parse(url)->origin(); };
+    auto news = origin("https://news.example"sv);
+    auto news_subdomain = origin("https://comments.news.example"sv);
+    auto news_over_http = origin("http://news.example"sv);
+    auto widget = origin("https://widget.example"sv);
+    auto blocked = origin("https://blocked.example"sv);
+    auto open = origin("https://www.open.example"sv);
+
+    // A page and the frames of its own site are the first party.
+    EXPECT_EQ(rules.storage_access(news, news, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access(news, news_subdomain, false), SiteDataAccess::FirstParty);
+
+    // A frame of another site, or of another scheme, is a third party.
+    EXPECT_EQ(rules.storage_access(news, widget, false), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access(news, news_over_http, false), SiteDataAccess::Denied);
+
+    // A frame of the page's own site inside a frame of another site is a third party too.
+    EXPECT_EQ(rules.storage_access(news, news, true), SiteDataAccess::Denied);
+
+    // The exception of the top-level site decides, not one of the frame's site.
+    EXPECT_EQ(rules.storage_access(blocked, blocked, false), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access(news, blocked, false), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access(open, blocked, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access(open, widget, true), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access(blocked, open, false), SiteDataAccess::Denied);
+
+    // A top-level document of an opaque origin has no exception, and only its own origin is its first party.
+    auto opaque = URL::Origin::create_opaque();
+    EXPECT_EQ(rules.storage_access(opaque, opaque, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access(opaque, news, false), SiteDataAccess::Denied);
+    EXPECT_EQ(rules.storage_access(opaque, URL::Origin::create_opaque(), false), SiteDataAccess::Denied);
+
+    // Pages from files are one site.
+    auto file = origin("file:///home/user/page.html"sv);
+    auto other_file = origin("file:///home/user/frame.html"sv);
+    EXPECT_EQ(rules.storage_access(file, other_file, false), SiteDataAccess::FirstParty);
+    EXPECT_EQ(rules.storage_access(file, news, false), SiteDataAccess::Denied);
 }
 
 TEST_CASE(rules_drop_exceptions_that_name_no_site)

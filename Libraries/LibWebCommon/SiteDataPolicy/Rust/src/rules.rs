@@ -68,6 +68,11 @@ impl Rules {
     pub fn cookie_access(&self, top_level_site: &str, party: Party) -> Access {
         self.policy_for_top_level_site(top_level_site).cookie_access(party)
     }
+
+    /// The storage other than cookies a context uses on pages whose top-level document is of the site.
+    pub fn storage_access(&self, top_level_site: &str, party: Party) -> Access {
+        self.policy_for_top_level_site(top_level_site).storage_access(party)
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +217,41 @@ mod tests {
             rules.cookie_access("https://tracker.example", Party::Third),
             Access::Denied
         );
+    }
+
+    #[test]
+    fn storage_access_follows_the_policy_of_the_top_level_site() {
+        let rules = rules(
+            Policy::BlockThirdParty,
+            &[("shop.example", Policy::Allow), ("tracker.example", Policy::Block)],
+        );
+
+        assert_eq!(
+            rules.storage_access("https://news.example", Party::First),
+            Access::FirstParty
+        );
+        assert_eq!(
+            rules.storage_access("https://news.example", Party::Third),
+            Access::Denied
+        );
+
+        assert_eq!(
+            rules.storage_access("https://shop.example", Party::Third),
+            Access::FirstParty
+        );
+
+        assert_eq!(
+            rules.storage_access("https://tracker.example", Party::First),
+            Access::Denied
+        );
+        assert_eq!(
+            rules.storage_access("https://tracker.example", Party::Third),
+            Access::Denied
+        );
+
+        // A top-level document of no site has no exception.
+        assert_eq!(rules.storage_access("", Party::First), Access::FirstParty);
+        assert_eq!(rules.storage_access("", Party::Third), Access::Denied);
     }
 
     #[test]
