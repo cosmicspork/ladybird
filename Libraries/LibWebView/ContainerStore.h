@@ -16,6 +16,7 @@
 #include <AK/String.h>
 #include <AK/StringView.h>
 #include <AK/Vector.h>
+#include <AK/Weakable.h>
 #include <LibWebCommon/WebView/ContainerSiteAssignments.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
@@ -81,7 +82,7 @@ public:
 //
 // The store knows the containers by name only. The site data of each one belongs to its browsing session, which
 // Application makes when a tab first needs it.
-class WEBVIEW_API ContainerStore {
+class WEBVIEW_API ContainerStore : public Weakable<ContainerStore> {
     AK_MAKE_NONCOPYABLE(ContainerStore);
     AK_MAKE_NONMOVABLE(ContainerStore);
 
