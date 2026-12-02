@@ -54,6 +54,17 @@ TEST_CASE(colors_round_trip_through_their_names)
     EXPECT(!container_color_from_string("magenta"sv).has_value());
 }
 
+TEST_CASE(icons_round_trip_through_their_names)
+{
+    EXPECT_EQ(all_container_icons().size(), 8u);
+    for (auto icon : all_container_icons())
+        EXPECT_EQ(container_icon_from_string(container_icon_to_string(icon)), icon);
+
+    EXPECT(!container_icon_from_string("Circle"sv).has_value());
+    EXPECT(!container_icon_from_string(""sv).has_value());
+    EXPECT(!container_icon_from_string("fingerprint"sv).has_value());
+}
+
 TEST_CASE(a_new_store_has_no_containers)
 {
     auto store = ContainerStore::create(persistence_path("empty"sv));
@@ -113,10 +124,17 @@ TEST_CASE(a_container_can_be_renamed_and_recolored)
     auto work = TRY_OR_FAIL(store->add("Work"sv, ContainerColor::Blue));
     auto banking = TRY_OR_FAIL(store->add("Banking"sv, ContainerColor::Green));
 
+    // A container has the plainest icon until it is given another.
+    EXPECT_EQ(work.icon, ContainerIcon::Circle);
+
     TRY_OR_FAIL(store->rename(work.id, "Office"sv));
     TRY_OR_FAIL(store->set_color(work.id, ContainerColor::Purple));
+    TRY_OR_FAIL(store->set_icon(work.id, ContainerIcon::Briefcase));
     EXPECT_EQ(store->find(work.id)->name, "Office"_string);
     EXPECT_EQ(store->find(work.id)->color, ContainerColor::Purple);
+    EXPECT_EQ(store->find(work.id)->icon, ContainerIcon::Briefcase);
+    EXPECT_EQ(store->find(banking.id)->icon, ContainerIcon::Circle);
+    EXPECT(store->set_icon(banking.id + 100, ContainerIcon::Money).is_error());
 
     // A container may change the case of its own name, but not take the name of another.
     TRY_OR_FAIL(store->rename(work.id, "OFFICE"sv));
@@ -202,23 +220,26 @@ TEST_CASE(observers_hear_of_each_change_and_of_nothing_else)
     EXPECT_EQ(observer.changes, 3u);
     TRY_OR_FAIL(store->assign_site("example.com"sv, work.id));
     EXPECT_EQ(observer.changes, 4u);
+    TRY_OR_FAIL(store->set_icon(work.id, ContainerIcon::Star));
+    EXPECT_EQ(observer.changes, 5u);
 
     // Nothing changes when a container is given what it has, or when a change is refused.
     TRY_OR_FAIL(store->rename(work.id, "Office"sv));
     TRY_OR_FAIL(store->set_color(work.id, ContainerColor::Red));
+    TRY_OR_FAIL(store->set_icon(work.id, ContainerIcon::Star));
     TRY_OR_FAIL(store->assign_site("example.com"sv, work.id));
     EXPECT(store->add("office"sv, ContainerColor::Blue).is_error());
     EXPECT(!store->unassign_site("example.org"sv));
-    EXPECT_EQ(observer.changes, 4u);
+    EXPECT_EQ(observer.changes, 5u);
 
     EXPECT(store->unassign_site("example.com"sv));
-    EXPECT_EQ(observer.changes, 5u);
-    TRY_OR_FAIL(store->remove(work.id));
     EXPECT_EQ(observer.changes, 6u);
+    TRY_OR_FAIL(store->remove(work.id));
+    EXPECT_EQ(observer.changes, 7u);
 
     store->unregister_observer(observer);
     TRY_OR_FAIL(store->add("Work"sv, ContainerColor::Blue));
-    EXPECT_EQ(observer.changes, 6u);
+    EXPECT_EQ(observer.changes, 7u);
 }
 
 TEST_CASE(containers_and_assignments_persist_across_a_restart)
@@ -229,9 +250,10 @@ TEST_CASE(containers_and_assignments_persist_across_a_restart)
     ContainerId removed_id = 0;
     {
         auto store = ContainerStore::create(path);
-        work_id = TRY_OR_FAIL(store->add("Work"sv, ContainerColor::Orange)).id;
-        removed_id = TRY_OR_FAIL(store->add("Shopping"sv, ContainerColor::Pink)).id;
+        work_id = TRY_OR_FAIL(store->add("Work"sv, ContainerColor::Orange, ContainerIcon::Briefcase)).id;
+        removed_id = TRY_OR_FAIL(store->add("Shopping"sv, ContainerColor::Pink, ContainerIcon::Cart)).id;
         banking_id = TRY_OR_FAIL(store->add("Banking"sv, ContainerColor::Green)).id;
+        TRY_OR_FAIL(store->set_icon(banking_id, ContainerIcon::Money));
         TRY_OR_FAIL(store->assign_site("example.com"sv, work_id));
         TRY_OR_FAIL(store->assign_site("shop.example"sv, removed_id));
         TRY_OR_FAIL(store->assign_site("bank.example"sv, banking_id));
@@ -242,8 +264,8 @@ TEST_CASE(containers_and_assignments_persist_across_a_restart)
     auto store = ContainerStore::create(path);
     EXPECT(store->is_persistent());
     EXPECT_EQ(store->containers().size(), 2u);
-    EXPECT_EQ(store->containers()[0], (Container { .id = work_id, .name = "Office"_string, .color = ContainerColor::Orange }));
-    EXPECT_EQ(store->containers()[1], (Container { .id = banking_id, .name = "Banking"_string, .color = ContainerColor::Green }));
+    EXPECT_EQ(store->containers()[0], (Container { .id = work_id, .name = "Office"_string, .color = ContainerColor::Orange, .icon = ContainerIcon::Briefcase }));
+    EXPECT_EQ(store->containers()[1], (Container { .id = banking_id, .name = "Banking"_string, .color = ContainerColor::Green, .icon = ContainerIcon::Money }));
     EXPECT_EQ(store->site_assignments().sites().size(), 2u);
     EXPECT_EQ(store->site_assignments().container_for_host("example.com"sv), work_id);
     EXPECT_EQ(store->site_assignments().container_for_host("bank.example"sv), banking_id);
@@ -269,6 +291,9 @@ TEST_CASE(damaged_entries_are_left_out_and_keep_their_ids)
             { "id": 7, "name": "", "color": "red" },
             { "id": 3, "name": "work", "color": "red" },
             { "id": 4, "name": "Later color", "color": "ultraviolet" },
+            { "id": 5, "name": "With icon", "color": "red", "icon": "gift" },
+            { "id": 6, "name": "Later icon", "color": "red", "icon": "hologram" },
+            { "id": 9, "name": "Icon of another kind", "color": "red", "icon": 3 },
             { "name": "Missing ID", "color": "red" },
             "not a container"
         ],
@@ -284,16 +309,20 @@ TEST_CASE(damaged_entries_are_left_out_and_keep_their_ids)
     auto store = ContainerStore::create(path);
     EXPECT(store->is_persistent());
     EXPECT(store->knows_every_container());
-    EXPECT_EQ(store->containers().size(), 2u);
-    EXPECT_EQ(store->containers()[0], (Container { .id = 1, .name = "Work"_string, .color = ContainerColor::Blue }));
+    EXPECT_EQ(store->containers().size(), 5u);
+    // NB: A container that was saved before containers had icons gets the plainest one.
+    EXPECT_EQ(store->containers()[0], (Container { .id = 1, .name = "Work"_string, .color = ContainerColor::Blue, .icon = ContainerIcon::Circle }));
     EXPECT_EQ(store->containers()[1], (Container { .id = 4, .name = "Later color"_string, .color = ContainerColor::Blue }));
+    EXPECT_EQ(store->containers()[2], (Container { .id = 5, .name = "With icon"_string, .color = ContainerColor::Red, .icon = ContainerIcon::Gift }));
+    EXPECT_EQ(store->containers()[3], (Container { .id = 6, .name = "Later icon"_string, .color = ContainerColor::Red, .icon = ContainerIcon::Circle }));
+    EXPECT_EQ(store->containers()[4], (Container { .id = 9, .name = "Icon of another kind"_string, .color = ContainerColor::Red, .icon = ContainerIcon::Circle }));
 
     EXPECT_EQ(store->site_assignments().sites().size(), 1u);
     EXPECT_EQ(store->site_assignments().container_for_host("example.com"sv), 1u);
 
     // No new container gets the ID of one that the file named, damaged or not.
     auto added = TRY_OR_FAIL(store->add("New"sv, ContainerColor::Blue));
-    EXPECT_EQ(added.id, 8u);
+    EXPECT_EQ(added.id, 10u);
 }
 
 TEST_CASE(a_file_that_cannot_be_understood_is_left_as_it_is)
