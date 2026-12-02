@@ -113,6 +113,9 @@ public:
     // Where the caches of the containers' sites are, each container's in the directory named by its ID.
     static ByteString container_caches_directory();
 
+    // Empties every HTTP cache of the container, for one that is removed while its RequestServers are running.
+    void clear_caches_of_container(ContainerId);
+
     // The process of the client is about to exit for good, such as for a discarded tab. If no other client of its
     // RequestServer is left then, nothing is likely to need that server soon, so it is retired right away.
     void retire_without_delay_once_disconnected(int client_id);

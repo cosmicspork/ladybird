@@ -736,15 +736,25 @@ TEST_CASE(removing_a_container_deletes_its_site_data)
         EXPECT(!WebView::Application::containers().contains(banking_id));
         EXPECT(!has_site_data_directory(*app, banking_id));
 
-        // One whose session was made may have tabs that are still open, which keep using what it saved.
+        // One whose session was made still has its files open. What they hold is erased right away, and the files
+        // themselves go with the next start.
         auto work_session = WebView::Application::session_for_new_view(IsPrivate::No, work_id);
-        TRY_OR_FAIL(WebView::Application::container_sessions().remove_container(work_id));
-        EXPECT(!WebView::Application::containers().contains(work_id));
-        EXPECT(has_site_data_directory(*app, work_id));
+        store_item(*work_session, "work basket"_utf16);
+        work_session->hsts_store->store_policy("shop.example"_string, { AK::Duration::from_seconds(3600), false });
+        work_session->permission_manager->set_decision(Web::Permissions::PermissionName::Geolocation, site_url.origin(), WebView::PermissionDecision::Allow);
         EXPECT_EQ(cookie_value(*work_session, "account"sv), "saved"_string);
 
-        EXPECT(WebView::Application::container_sessions().remove_container(work_id).is_error());
+        TRY_OR_FAIL(app->remove_container(work_id));
+        EXPECT(!WebView::Application::containers().contains(work_id));
+        EXPECT(has_site_data_directory(*app, work_id));
+        EXPECT(!cookie_value(*work_session, "account"sv).has_value());
+        EXPECT(!stored_item(*work_session).has_value());
+        EXPECT(!work_session->hsts_store->is_known_hsts_host("shop.example"sv));
+        EXPECT(!work_session->permission_manager->decision(Web::Permissions::PermissionName::Geolocation, site_url.origin()).has_value());
+
+        EXPECT(app->remove_container(work_id).is_error());
         EXPECT(has_site_data_directory(*app, shopping_id));
+        EXPECT_EQ(cookie_value(*WebView::Application::session_for_new_view(IsPrivate::No, shopping_id), "account"sv), "saved"_string);
     }
 
     {
@@ -762,4 +772,59 @@ TEST_CASE(removing_a_container_deletes_its_site_data)
         EXPECT(!cookie_value(*second_work_session, "account"sv).has_value());
         EXPECT_EQ(cookie_value(*WebView::Application::session_for_new_view(IsPrivate::No, shopping_id), "account"sv), "saved"_string);
     }
+}
+
+TEST_CASE(removing_a_container_closes_its_tabs)
+{
+    Test::HeadlessTestEnvironment environment { "TestContainerSessions"sv, 120 };
+    auto app = TRY_OR_FAIL(environment.create_application());
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv).string()));
+
+    auto& containers = WebView::Application::containers();
+    auto work = TRY_OR_FAIL(containers.add("Work"sv, ContainerColor::Blue));
+    auto banking = TRY_OR_FAIL(containers.add("Banking"sv, ContainerColor::Green));
+
+    PageServer server;
+    auto open = [&](StringView path_and_query, Optional<ContainerId> container_id) {
+        auto tab = WebView::HeadlessWebView::create(theme, { 800, 600 }, IsPrivate::No, container_id);
+        tab->load_from_browser_ui(server.url(path_and_query));
+        return tab;
+    };
+
+    auto first_work_tab = open("/page?write=work"sv, work.id);
+    auto second_work_tab = open("/page"sv, work.id);
+    auto banking_tab = open("/page?write=banking"sv, banking.id);
+    auto ordinary_tab = open("/page?write=ordinary"sv, {});
+    for (auto* tab : { first_work_tab.ptr(), second_work_tab.ptr(), banking_tab.ptr(), ordinary_tab.ptr() })
+        (void)wait_for_report(*tab);
+
+    size_t closed_work_tabs = 0;
+    bool closed_another_tab = false;
+    first_work_tab->on_close = [&] { ++closed_work_tabs; };
+    second_work_tab->on_close = [&] { ++closed_work_tabs; };
+    banking_tab->on_close = [&] { closed_another_tab = true; };
+    ordinary_tab->on_close = [&] { closed_another_tab = true; };
+
+    auto work_session = WebView::Application::session_for_new_view(IsPrivate::No, work.id);
+    TRY_OR_FAIL(app->remove_container(work.id));
+
+    // Both tabs of the container go, and no tab of it is left that a page could be loaded in.
+    Core::EventLoop::current().spin_until([&] { return closed_work_tabs == 2; });
+    WebView::ViewImplementation::for_each_view([&](auto& view) {
+        EXPECT(view.container_id() != work.id);
+        return IterationDecision::Continue;
+    });
+
+    // What the container saved while its tabs were open is gone as well.
+    EXPECT(work_session->cookie_jar->get_all_cookies_webdriver(server.url("/page"sv)).is_empty());
+
+    // The tabs of the other container and those of no container stay, with what their sites stored.
+    EXPECT(!closed_another_tab);
+    EXPECT(banking_tab->page().is_open());
+    EXPECT(ordinary_tab->page().is_open());
+
+    auto banking_reader = open("/page"sv, banking.id);
+    EXPECT(wait_for_report(*banking_reader).script_cookie.contains("script=banking"sv));
+    auto ordinary_reader = open("/page"sv, {});
+    EXPECT(wait_for_report(*ordinary_reader).script_cookie.contains("script=ordinary"sv));
 }
