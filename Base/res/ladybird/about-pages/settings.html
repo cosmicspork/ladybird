@@ -148,6 +148,91 @@
                 margin-bottom: 16px;
             }
 
+            /* A container is pictured by its icon in its color. */
+            .container-label {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                min-width: 0;
+            }
+
+            .container-name {
+                overflow-wrap: anywhere;
+            }
+
+            .container-badge {
+                display: flex;
+                flex-shrink: 0;
+            }
+
+            .container-badge svg,
+            .container-icon-choice svg {
+                display: block;
+                width: 20px;
+                height: 20px;
+            }
+
+            #container-dialog .form-group > span,
+            #container-dialog .form-group > label {
+                display: block;
+                margin-bottom: 8px;
+            }
+
+            #container-dialog .dialog-body {
+                height: auto;
+            }
+
+            #container-dialog .dialog-controls {
+                margin-top: 8px;
+            }
+
+            #container-name {
+                width: 100%;
+                box-sizing: border-box;
+            }
+
+            #container-colors {
+                padding: 4px;
+            }
+
+            .container-icon-choices {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+            }
+
+            .container-icon-choice {
+                margin: 0;
+                padding: 5px;
+                border-radius: 6px;
+                cursor: pointer;
+            }
+
+            .container-icon-choice:hover {
+                background: var(--separator);
+            }
+
+            .container-icon-choice:has(input:checked) {
+                background: var(--separator);
+                box-shadow: inset 0 0 0 2px currentColor;
+            }
+
+            .container-icon-choice:has(input:focus-visible) {
+                box-shadow:
+                    inset 0 0 0 2px currentColor,
+                    0 0 0 3px var(--focus-ring);
+            }
+
+            .container-icon-choice input {
+                position: absolute;
+                opacity: 0;
+                pointer-events: none;
+            }
+
+            #container-remove-confirmation .description {
+                margin: 0 0 12px;
+            }
+
             .form-row input {
                 flex: 1;
             }
@@ -961,6 +1046,9 @@
                 <button id="tab-button-privacy" class="tab-button" data-tab="privacy" role="tab">
                     Privacy and security
                 </button>
+                <button id="tab-button-containers" class="tab-button" data-tab="containers" role="tab">
+                    Containers
+                </button>
                 <button id="tab-button-permissions" class="tab-button" data-tab="permissions" role="tab">
                     Permissions
                 </button>
@@ -1330,6 +1418,26 @@
                 <p id="services-paused-note" class="description hidden" role="status">
                     Automatic service connections are paused. Individual service choices are preserved.
                 </p>
+            </div>
+
+            <div class="tab-panel" id="tab-containers" data-title="Containers">
+                <p class="description">
+                    A container keeps the cookies and other site data of its tabs apart from every other tab, so that a
+                    site in one container cannot tell what you do on it in another.
+                </p>
+                <p id="containers-not-saved" class="description hidden" role="alert">
+                    The saved containers could not be read, so they are not shown here. Containers you add now last
+                    until Ladybird closes.
+                </p>
+                <div class="card">
+                    <div class="card-body">
+                        <p id="containers-empty" class="card-group description">There are no containers yet.</p>
+                        <div id="container-add-row" class="card-group inline-container control-row">
+                            <label for="container-add">Add a container</label>
+                            <button id="container-add" class="secondary-button">Add…</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <div class="tab-panel" id="tab-permissions" data-title="Permissions">
@@ -1776,6 +1884,53 @@
             </div>
         </dialog>
 
+        <dialog id="container-dialog" closedby="any" aria-labelledby="container-dialog-title">
+            <div class="dialog-header">
+                <h3 id="container-dialog-title" class="dialog-title"></h3>
+                <button id="container-close" class="close-button dialog-button" aria-label="Close">&times;</button>
+            </div>
+            <div class="dialog-body">
+                <div class="form-group">
+                    <label for="container-name">Name</label>
+                    <input id="container-name" type="text" placeholder="Work" spellcheck="false" />
+                </div>
+                <div class="form-group">
+                    <span id="container-colors-title">Color</span>
+                    <div
+                        id="container-colors"
+                        class="color-swatches"
+                        role="radiogroup"
+                        aria-labelledby="container-colors-title"
+                    ></div>
+                </div>
+                <div class="form-group">
+                    <span id="container-icons-title">Icon</span>
+                    <div
+                        id="container-icons"
+                        class="container-icon-choices"
+                        role="radiogroup"
+                        aria-labelledby="container-icons-title"
+                    ></div>
+                </div>
+                <p id="container-error" class="description hidden" role="alert"></p>
+                <div class="dialog-controls">
+                    <button id="container-save" class="primary-button"></button>
+                </div>
+            </div>
+            <div id="container-remove-section" class="dialog-footer hidden">
+                <button id="container-remove" class="secondary-button">Remove container…</button>
+                <div id="container-remove-confirmation" class="hidden">
+                    <p class="description">
+                        This closes the tabs of the container and deletes its cookies and other site data. It cannot be
+                        undone.
+                    </p>
+                    <div class="dialog-controls">
+                        <button id="container-remove-confirm" class="secondary-button">Remove and delete data</button>
+                    </div>
+                </div>
+            </div>
+        </dialog>
+
         <dialog id="browsing-data-settings-dialog" closedby="any">
             <div class="dialog-header">
                 <h3 class="dialog-title">Clear browsing data</h3>
@@ -1861,6 +2016,7 @@
         <script src="resource://ladybird/about-pages/settings/appearance.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/blocking.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/browsing-behavior.js" type="module"></script>
+        <script src="resource://ladybird/about-pages/settings/containers.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/content.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/feedback.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/languages.js" type="module"></script>

@@ -49,6 +49,7 @@ set(ABOUT_SETTINGS_RESOURCES
     appearance.js
     blocking.js
     browsing-behavior.js
+    containers.js
     content.js
     dialog-deep-link.js
     feedback.js

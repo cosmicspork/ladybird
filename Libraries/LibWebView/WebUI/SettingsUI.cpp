@@ -80,9 +80,29 @@ void SettingsUISitePermissionsObserver::permissions_changed(PermissionManager co
     m_settings_ui.broadcast_settings_change();
 }
 
+SettingsUIContainersObserver::SettingsUIContainersObserver(SettingsUI& settings_ui)
+    : m_settings_ui(settings_ui)
+    , m_store(Application::containers())
+{
+    m_store->register_observer(*this);
+}
+
+// The settings page can outlive the containers at shutdown.
+SettingsUIContainersObserver::~SettingsUIContainersObserver()
+{
+    if (auto* store = m_store.ptr())
+        store->unregister_observer(*this);
+}
+
+void SettingsUIContainersObserver::containers_changed()
+{
+    m_settings_ui.broadcast_settings_change();
+}
+
 void SettingsUI::register_interfaces()
 {
     m_site_permissions_observer = make<SettingsUISitePermissionsObserver>(*this);
+    m_containers_observer = make<SettingsUIContainersObserver>(*this);
 
     register_interface("loadFeatures"sv, [this](auto const&) {
         load_features();
@@ -229,6 +249,16 @@ void SettingsUI::register_interfaces()
     register_interface("setProxySettings"sv, [this](auto const& data) {
         set_proxy_settings(data);
     });
+
+    register_interface("addContainer"sv, [this](auto const& data) {
+        add_container(data);
+    });
+    register_interface("updateContainer"sv, [this](auto const& data) {
+        update_container(data);
+    });
+    register_interface("removeContainer"sv, [this](auto const& data) {
+        remove_container(data);
+    });
 }
 
 void SettingsUI::load_features()
@@ -242,6 +272,40 @@ void SettingsUI::load_features()
     features.set("geolocation"_string, Core::GeolocationProvider::is_available());
 
     async_send_message("loadFeatures"sv, move(features));
+}
+
+// The containers the user made, and what a new one may be given.
+static JsonObject serialize_containers()
+{
+    auto const& store = Application::containers();
+
+    JsonArray list;
+    for (auto const& container : store.containers()) {
+        JsonObject object;
+        object.set("id"sv, container.id);
+        object.set("name"sv, container.name);
+        object.set("color"sv, MUST(String::from_utf8(container_color_to_string(container.color))));
+        object.set("icon"sv, MUST(String::from_utf8(container_icon_to_string(container.icon))));
+        list.must_append(move(object));
+    }
+
+    JsonArray colors;
+    for (auto color : all_container_colors())
+        colors.must_append(MUST(String::from_utf8(container_color_to_string(color))));
+
+    JsonArray icons;
+    for (auto icon : all_container_icons())
+        icons.must_append(MUST(String::from_utf8(container_icon_to_string(icon))));
+
+    JsonObject containers;
+    containers.set("list"sv, move(list));
+    containers.set("colors"sv, move(colors));
+    containers.set("icons"sv, move(icons));
+    containers.set("maximumNameLength"sv, static_cast<u64>(ContainerStore::maximum_name_length));
+    containers.set("maximumCount"sv, static_cast<u64>(ContainerStore::maximum_container_count));
+    // Not saved when the file of the containers could not be understood, which the page warns about.
+    containers.set("saved"sv, store.is_persistent());
+    return containers;
 }
 
 JsonObject SettingsUI::serialize_settings() const
@@ -333,6 +397,8 @@ JsonObject SettingsUI::serialize_settings() const
     }
     settings.set("contentBlockerLists"sv, move(lists));
     settings.set("contentBlockerListUpdateInProgress"sv, Application::the().content_blocker_list_update_in_progress());
+
+    settings.set("containers"sv, serialize_containers());
 
     return settings;
 }
@@ -940,6 +1006,91 @@ void SettingsUI::set_dns_settings(JsonValue const& dns_settings)
 void SettingsUI::set_proxy_settings(JsonValue const& proxy_settings)
 {
     Application::settings().set_proxy_settings(ProxySettings::from_json(proxy_settings));
+}
+
+struct ContainerAppearance {
+    ContainerColor color;
+    ContainerIcon icon;
+};
+
+static Optional<ContainerAppearance> container_appearance_from_json(JsonObject const& object)
+{
+    auto color = object.get_string("color"sv);
+    auto icon = object.get_string("icon"sv);
+    if (!color.has_value() || !icon.has_value())
+        return {};
+
+    auto parsed_color = container_color_from_string(*color);
+    auto parsed_icon = container_icon_from_string(*icon);
+    if (!parsed_color.has_value() || !parsed_icon.has_value())
+        return {};
+    return ContainerAppearance { *parsed_color, *parsed_icon };
+}
+
+void SettingsUI::add_container(JsonValue const& value)
+{
+    if (!value.is_object())
+        return;
+
+    auto name = value.as_object().get_string("name"sv);
+    auto appearance = container_appearance_from_json(value.as_object());
+    if (!name.has_value() || !appearance.has_value())
+        return;
+
+    auto result = Application::containers().add(*name, appearance->color, appearance->icon);
+    if (result.is_error())
+        report_container_result("add"_string, MUST(String::formatted("{}", result.error())));
+    else
+        report_container_result("add"_string, {});
+}
+
+void SettingsUI::update_container(JsonValue const& value)
+{
+    if (!value.is_object())
+        return;
+
+    auto id = value.as_object().get_integer<ContainerId>("id"sv);
+    auto name = value.as_object().get_string("name"sv);
+    auto appearance = container_appearance_from_json(value.as_object());
+    if (!id.has_value() || !name.has_value() || !appearance.has_value())
+        return;
+
+    auto update = [&]() -> ErrorOr<void> {
+        auto& containers = Application::containers();
+        // NB: The name is the only part that can be refused, so nothing is changed when it is.
+        TRY(containers.rename(*id, *name));
+        TRY(containers.set_color(*id, appearance->color));
+        TRY(containers.set_icon(*id, appearance->icon));
+        return {};
+    };
+
+    if (auto result = update(); result.is_error())
+        report_container_result("update"_string, MUST(String::formatted("{}", result.error())));
+    else
+        report_container_result("update"_string, {});
+}
+
+void SettingsUI::remove_container(JsonValue const& value)
+{
+    if (!value.is_object())
+        return;
+
+    auto id = value.as_object().get_integer<ContainerId>("id"sv);
+    if (!id.has_value())
+        return;
+
+    if (auto result = Application::the().remove_container(*id); result.is_error())
+        report_container_result("remove"_string, MUST(String::formatted("{}", result.error())));
+    else
+        report_container_result("remove"_string, {});
+}
+
+void SettingsUI::report_container_result(String operation, Optional<String> error)
+{
+    JsonObject result;
+    result.set("operation"sv, move(operation));
+    result.set("error"sv, error.has_value() ? JsonValue { error.release_value() } : JsonValue {});
+    async_send_message("containerResult"sv, result);
 }
 
 }

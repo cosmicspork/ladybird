@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/JsonObject.h>
+#include <LibWebView/ContainerStore.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/PermissionManager.h>
@@ -32,12 +33,28 @@ private:
     WeakPtr<PermissionManager> m_manager;
 };
 
+// Tells a settings page of every change to the containers, whatever made it.
+class SettingsUIContainersObserver final : public ContainerStoreObserver {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit SettingsUIContainersObserver(SettingsUI&);
+    virtual ~SettingsUIContainersObserver() override;
+
+private:
+    virtual void containers_changed() override;
+
+    SettingsUI& m_settings_ui;
+    WeakPtr<ContainerStore> m_store;
+};
+
 class WEBVIEW_API SettingsUI final
     : public WebUI
     , public SettingsObserver
     , public CrashReportOutboxObserver {
     WEB_UI(SettingsUI);
     friend class SettingsUISitePermissionsObserver;
+    friend class SettingsUIContainersObserver;
 
 public:
     void default_browser_status_changed(Badge<Application>) { broadcast_settings_change(); }
@@ -120,6 +137,13 @@ private:
 
     void set_dns_settings(JsonValue const&);
     void set_proxy_settings(JsonValue const&);
+
+    OwnPtr<SettingsUIContainersObserver> m_containers_observer;
+
+    void add_container(JsonValue const&);
+    void update_container(JsonValue const&);
+    void remove_container(JsonValue const&);
+    void report_container_result(String operation, Optional<String> error);
 
     Optional<JsonObject> m_current_settings;
     bool m_settings_change_scheduled { false };
