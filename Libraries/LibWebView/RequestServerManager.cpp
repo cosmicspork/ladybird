@@ -524,6 +524,30 @@ NonnullRefPtr<Core::Promise<Empty>> RequestServerManager::clear_cache(UnixDateTi
     return clearing->promise;
 }
 
+void RequestServerManager::clear_caches_of_container(ContainerId container_id)
+{
+    Vector<ByteString> dormant_paths;
+    Core::DirIterator iterator(sites_directory_of_container(container_id), Core::DirIterator::SkipParentAndBaseDir);
+    while (iterator.has_next()) {
+        auto path = iterator.next_full_path();
+        if (!is_live_cache_path(path))
+            dormant_paths.append(move(path));
+    }
+
+    for (auto const& path : dormant_paths) {
+        (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
+        if (m_dormant_site_caches.has_value())
+            m_dormant_site_caches->remove(path);
+    }
+
+    // NB: A RequestServer keeps the files of its cache open, so it is asked to empty the cache itself.
+    for (auto& instance : m_instances) {
+        if (instance->session().container_id() != container_id)
+            continue;
+        instance->control_client().clear_cache(UnixDateTime::earliest())->when_resolved([](Empty) { }).when_rejected([](Error&) { });
+    }
+}
+
 HashMap<ByteString, RequestServerManager::DormantSiteCache>& RequestServerManager::dormant_site_caches()
 {
     if (!m_dormant_site_caches.has_value()) {

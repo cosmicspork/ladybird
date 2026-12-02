@@ -75,7 +75,8 @@ public:
     Function<void(BrowsingSession&, HasOwnPermissionDefaults)> on_session_made;
 
     // Removes the container from the store, along with what it saved. If a session of it was made in this run, its
-    // tabs may still be open, and what it saved is deleted when the browser next starts instead.
+    // processes still hold its files open: what the session holds is erased at once, and the files that are left are
+    // deleted when the browser next starts. Closing the container's tabs is up to the caller.
     ErrorOr<void> remove_container(ContainerId);
 
     // Deletes what was saved for containers that the store does not hold, which were removed while in use.
@@ -89,6 +90,7 @@ private:
 
     ErrorOr<void> open_databases(BrowsingSession&, ByteString const& directory);
     void delete_data_of(ContainerId);
+    static void erase_site_data_of(BrowsingSession&);
 
     NonnullOwnPtr<ContainerStore> m_store;
     Directories m_directories;

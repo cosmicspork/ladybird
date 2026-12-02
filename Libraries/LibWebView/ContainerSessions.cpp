@@ -6,11 +6,13 @@
 
 #include <AK/HashTable.h>
 #include <AK/LexicalPath.h>
+#include <AK/Time.h>
 #include <AK/Vector.h>
 #include <LibCore/DirIterator.h>
 #include <LibCore/Directory.h>
 #include <LibDatabase/Database.h>
 #include <LibFileSystem/FileSystem.h>
+#include <LibWebCommon/Permissions/Permissions.h>
 #include <LibWebView/BlobURLStore.h>
 #include <LibWebView/ContainerSessions.h>
 #include <LibWebView/CookieJar.h>
@@ -143,10 +145,27 @@ ErrorOr<void> ContainerSessions::remove_container(ContainerId container_id)
 {
     TRY(m_store->remove(container_id));
 
-    // NB: A session that was made holds its database open, and its tabs may still be writing to it.
-    if (!m_sessions.contains(container_id))
+    // NB: A session that was made holds its database open, and so do the processes that serve its tabs.
+    if (auto entry = m_sessions.get(container_id); entry.has_value())
+        erase_site_data_of(*entry->session);
+    else
         delete_data_of(container_id);
     return {};
+}
+
+void ContainerSessions::erase_site_data_of(BrowsingSession& session)
+{
+    session.cookie_jar->expire_cookies_accessed_since(UnixDateTime::earliest());
+    session.storage_jar->remove_items_accessed_since(UnixDateTime::earliest());
+    session.hsts_store->remove_policies_observed_since(UnixDateTime::earliest());
+
+    for (auto name : Web::Permissions::PERMISSION_NAMES) {
+        for (auto const& site : session.permission_manager->site_decisions(name))
+            session.permission_manager->set_decision(name, site.origin, {});
+    }
+
+    session.trusted_certificates.clear();
+    session.rejected_self_signed_certificates.clear();
 }
 
 void ContainerSessions::delete_data_of(ContainerId container_id)

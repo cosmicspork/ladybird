@@ -1280,6 +1280,21 @@ ContainerStore& Application::containers()
     return the().m_container_sessions->store();
 }
 
+ErrorOr<void> Application::remove_container(ContainerId container_id)
+{
+    TRY(m_container_sessions->remove_container(container_id));
+    m_request_server_manager->clear_caches_of_container(container_id);
+
+    // NB: A tab that stayed open would go on browsing as a container that is gone, and save again what was just
+    //     erased. Its page is not asked whether it minds being closed: the user was, before removing the container.
+    ViewImplementation::for_each_view([&](ViewImplementation& view) {
+        if (view.container_id() == container_id && !view.handle().is_empty() && view.page().is_open())
+            view.force_close();
+        return IterationDecision::Continue;
+    });
+    return {};
+}
+
 void Application::create_container_sessions()
 {
     auto store = ContainerStore::create(LexicalPath::join(profile().paths().config, "Containers.json"sv).string());
