@@ -69,6 +69,55 @@ StringView container_color_to_string(ContainerColor color)
     VERIFY_NOT_REACHED();
 }
 
+static constexpr Array CONTAINER_ICONS {
+    ContainerIcon::Circle,
+    ContainerIcon::Person,
+    ContainerIcon::Briefcase,
+    ContainerIcon::Money,
+    ContainerIcon::Cart,
+    ContainerIcon::Gift,
+    ContainerIcon::Heart,
+    ContainerIcon::Star,
+};
+
+ReadonlySpan<ContainerIcon> all_container_icons()
+{
+    return CONTAINER_ICONS;
+}
+
+Optional<ContainerIcon> container_icon_from_string(StringView string)
+{
+    for (auto icon : CONTAINER_ICONS) {
+        if (container_icon_to_string(icon) == string)
+            return icon;
+    }
+    return {};
+}
+
+StringView container_icon_to_string(ContainerIcon icon)
+{
+    switch (icon) {
+    case ContainerIcon::Circle:
+        return "circle"sv;
+    case ContainerIcon::Person:
+        return "person"sv;
+    case ContainerIcon::Briefcase:
+        return "briefcase"sv;
+    case ContainerIcon::Money:
+        return "money"sv;
+    case ContainerIcon::Cart:
+        return "cart"sv;
+    case ContainerIcon::Gift:
+        return "gift"sv;
+    case ContainerIcon::Heart:
+        return "heart"sv;
+    case ContainerIcon::Star:
+        return "star"sv;
+    }
+
+    VERIFY_NOT_REACHED();
+}
+
 NonnullOwnPtr<ContainerStore> ContainerStore::create(ByteString persistence_path)
 {
     auto store = adopt_own(*new ContainerStore(move(persistence_path)));
@@ -146,7 +195,7 @@ bool ContainerStore::name_is_taken(StringView name, Optional<ContainerId> except
     return false;
 }
 
-ErrorOr<Container> ContainerStore::add(StringView name, ContainerColor color)
+ErrorOr<Container> ContainerStore::add(StringView name, ContainerColor color, ContainerIcon icon)
 {
     auto normalized_name = normalize_name(name);
     if (!normalized_name.has_value())
@@ -158,7 +207,7 @@ ErrorOr<Container> ContainerStore::add(StringView name, ContainerColor color)
     if (m_next_id == NumericLimits<ContainerId>::max())
         return Error::from_string_literal("There cannot be more containers than this.");
 
-    Container container { .id = m_next_id++, .name = normalized_name.release_value(), .color = color };
+    Container container { .id = m_next_id++, .name = normalized_name.release_value(), .color = color, .icon = icon };
     m_containers.append(container);
     did_change();
     return container;
@@ -192,6 +241,19 @@ ErrorOr<void> ContainerStore::set_color(ContainerId id, ContainerColor color)
         return {};
 
     container->color = color;
+    did_change();
+    return {};
+}
+
+ErrorOr<void> ContainerStore::set_icon(ContainerId id, ContainerIcon icon)
+{
+    auto* container = find_mutable(id);
+    if (!container)
+        return Error::from_string_literal("This container does not exist anymore.");
+    if (container->icon == icon)
+        return {};
+
+    container->icon = icon;
     did_change();
     return {};
 }
@@ -295,6 +357,7 @@ void ContainerStore::load()
             auto id = object.get_integer<ContainerId>("id"sv);
             auto name = object.get_string("name"sv).map([](auto const& name) { return normalize_name(name); });
             auto color = object.get_string("color"sv).map([](auto const& color) { return container_color_from_string(color); });
+            auto icon = object.get_string("icon"sv).map([](auto const& icon) { return container_icon_from_string(icon); });
             if (!id.has_value() || *id == 0)
                 return;
             highest_id = max(highest_id, *id);
@@ -302,9 +365,11 @@ void ContainerStore::load()
             // NB: A container that is damaged keeps its ID to itself, so that its site data is not handed to another.
             if (contains(*id) || !name.has_value() || !name->has_value() || name_is_taken(**name, {}))
                 return;
-            // A color this version does not know is one a later version added.
+            // A color or an icon this version does not know is one a later version added. A container with no icon
+            // was saved before containers had them.
             auto known_color = color.has_value() && color->has_value() ? **color : ContainerColor::Blue;
-            m_containers.append({ .id = *id, .name = name->release_value(), .color = known_color });
+            auto known_icon = icon.has_value() && icon->has_value() ? **icon : ContainerIcon::Circle;
+            m_containers.append({ .id = *id, .name = name->release_value(), .color = known_color, .icon = known_icon });
         });
     }
 
@@ -339,6 +404,7 @@ void ContainerStore::persist() const
         object.set("id"sv, container.id);
         object.set("name"sv, container.name);
         object.set("color"sv, MUST(String::from_utf8(container_color_to_string(container.color))));
+        object.set("icon"sv, MUST(String::from_utf8(container_icon_to_string(container.icon))));
         containers.must_append(move(object));
     }
 

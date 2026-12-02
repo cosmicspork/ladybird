@@ -40,11 +40,31 @@ WEBVIEW_API ReadonlySpan<ContainerColor> all_container_colors();
 WEBVIEW_API Optional<ContainerColor> container_color_from_string(StringView);
 WEBVIEW_API StringView container_color_to_string(ContainerColor);
 
+// The picture a container's tabs are marked with, next to their color. The UI decides how each one is drawn.
+enum class ContainerIcon : u8 {
+    Circle,
+    Person,
+    Briefcase,
+    Money,
+    Cart,
+    Gift,
+    Heart,
+    Star,
+};
+
+WEBVIEW_API ReadonlySpan<ContainerIcon> all_container_icons();
+
+// The names the icons are saved under.
+WEBVIEW_API Optional<ContainerIcon> container_icon_from_string(StringView);
+WEBVIEW_API StringView container_icon_to_string(ContainerIcon);
+
 // A set of tabs that keep their cookies and other site data apart from every other tab, under a name the user chose.
 struct Container {
     ContainerId id { 0 };
     String name;
     ContainerColor color { ContainerColor::Blue };
+    // NB: This is also the icon of a container that was saved before containers had icons.
+    ContainerIcon icon { ContainerIcon::Circle };
 
     bool operator==(Container const&) const = default;
 };
@@ -53,7 +73,7 @@ class WEBVIEW_API ContainerStoreObserver {
 public:
     virtual ~ContainerStoreObserver() = default;
 
-    // A container was added, renamed, recolored or removed, or a site was assigned or unassigned.
+    // A container was added, renamed, recolored, given another icon or removed, or a site was assigned or unassigned.
     virtual void containers_changed() = 0;
 };
 
@@ -94,9 +114,10 @@ public:
     static Optional<String> normalize_name(StringView);
 
     // NB: The errors are sentences for the user.
-    ErrorOr<Container> add(StringView name, ContainerColor);
+    ErrorOr<Container> add(StringView name, ContainerColor, ContainerIcon = ContainerIcon::Circle);
     ErrorOr<void> rename(ContainerId, StringView name);
     ErrorOr<void> set_color(ContainerId, ContainerColor);
+    ErrorOr<void> set_icon(ContainerId, ContainerIcon);
     // Removes the container and unassigns its sites.
     ErrorOr<void> remove(ContainerId);
 
@@ -142,10 +163,18 @@ struct Formatter<WebView::ContainerColor> : Formatter<StringView> {
 };
 
 template<>
+struct Formatter<WebView::ContainerIcon> : Formatter<StringView> {
+    ErrorOr<void> format(FormatBuilder& builder, WebView::ContainerIcon icon)
+    {
+        return Formatter<StringView>::format(builder, WebView::container_icon_to_string(icon));
+    }
+};
+
+template<>
 struct Formatter<WebView::Container> : Formatter<FormatString> {
     ErrorOr<void> format(FormatBuilder& builder, WebView::Container const& container)
     {
-        return Formatter<FormatString>::format(builder, "Container {} \"{}\" ({})"sv, container.id, container.name, container.color);
+        return Formatter<FormatString>::format(builder, "Container {} \"{}\" ({}, {})"sv, container.id, container.name, container.color, container.icon);
     }
 };
 
