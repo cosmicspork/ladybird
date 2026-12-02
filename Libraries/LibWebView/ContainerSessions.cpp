@@ -6,6 +6,7 @@
 
 #include <AK/HashTable.h>
 #include <AK/LexicalPath.h>
+#include <AK/Vector.h>
 #include <LibCore/DirIterator.h>
 #include <LibCore/Directory.h>
 #include <LibDatabase/Database.h>
@@ -123,6 +124,19 @@ void ContainerSessions::for_each_session(Function<void(BrowsingSession&, HasOwnP
 {
     for (auto const& [container_id, entry] : m_sessions)
         callback(*entry.session, entry.has_own_permission_defaults);
+}
+
+void ContainerSessions::make_session_of_every_container()
+{
+    // NB: Whoever hears of a new session may change the store, so the store is not walked while they are made.
+    Vector<ContainerId> container_ids;
+    for (auto const& container : m_store->containers())
+        container_ids.append(container.id);
+
+    for (auto container_id : container_ids) {
+        if (m_store->contains(container_id))
+            (void)session_for(container_id);
+    }
 }
 
 ErrorOr<void> ContainerSessions::remove_container(ContainerId container_id)
