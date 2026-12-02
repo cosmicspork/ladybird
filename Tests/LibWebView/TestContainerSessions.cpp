@@ -635,6 +635,78 @@ TEST_CASE(a_container_finds_its_site_data_again_after_a_restart)
     }
 }
 
+TEST_CASE(clearing_browsing_data_covers_the_containers_that_no_tab_has_used)
+{
+    Test::HeadlessTestEnvironment environment { "TestContainerSessions"sv };
+    auto profile_path = LexicalPath::join(environment.directory(), "profile"sv).string();
+    Array arguments { "--profile-path"sv, StringView { profile_path } };
+
+    ContainerId work_id = 0;
+    ContainerId banking_id = 0;
+    {
+        auto app = TRY_OR_FAIL(environment.create_application<PersistentApplication>(arguments));
+        auto& containers = WebView::Application::containers();
+        work_id = TRY_OR_FAIL(containers.add("Work"sv, ContainerColor::Blue)).id;
+        banking_id = TRY_OR_FAIL(containers.add("Banking"sv, ContainerColor::Green)).id;
+        for (auto container_id : { work_id, banking_id }) {
+            auto session = WebView::Application::session_for_new_view(IsPrivate::No, container_id);
+            set_cookie(*session, "account"sv, "saved"sv);
+            store_item(*session, "saved basket"_utf16);
+            session->hsts_store->store_policy("shop.example"_string, { AK::Duration::from_seconds(3600), false });
+        }
+    }
+
+    {
+        auto app = TRY_OR_FAIL(environment.create_application<PersistentApplication>(arguments));
+        auto& sessions = WebView::Application::container_sessions();
+        EXPECT(!sessions.session_if_made(work_id));
+        EXPECT(!sessions.session_if_made(banking_id));
+
+        // What the containers saved is counted, although no tab of this run is in one of them.
+        Optional<u64> site_data_size;
+        bool estimate_failed = false;
+        app->estimate_browsing_data_size_accessed_since(UnixDateTime::earliest())
+            ->when_resolved([&](WebView::Application::BrowsingDataSizes const& sizes) { site_data_size = sizes.total_site_data_size; })
+            .when_rejected([&](Error const&) { estimate_failed = true; });
+        Core::EventLoop::current().spin_until([&] { return site_data_size.has_value() || estimate_failed; });
+        EXPECT(!estimate_failed);
+        EXPECT(site_data_size.value_or(0) > 0);
+
+        WebView::Application::ClearBrowsingDataOptions options;
+        options.delete_site_data = WebView::Application::ClearBrowsingDataOptions::Delete::Yes;
+        bool cleared = false;
+        bool clearing_failed = false;
+        app->clear_browsing_data(options)
+            ->when_resolved([&](Empty) { cleared = true; })
+            .when_rejected([&](Error const&) { clearing_failed = true; });
+        Core::EventLoop::current().spin_until([&] { return cleared || clearing_failed; });
+        EXPECT(!clearing_failed);
+
+        for (auto container_id : { work_id, banking_id }) {
+            auto session = sessions.session_if_made(container_id);
+            VERIFY(session);
+            EXPECT(!cookie_value(*session, "account"sv).has_value());
+            EXPECT(!stored_item(*session).has_value());
+            EXPECT(!session->hsts_store->is_known_hsts_host("shop.example"sv));
+        }
+
+        // The containers themselves stay.
+        EXPECT(WebView::Application::containers().contains(work_id));
+        EXPECT(WebView::Application::containers().contains(banking_id));
+    }
+
+    {
+        // Nothing of it comes back with the next start.
+        auto app = TRY_OR_FAIL(environment.create_application<PersistentApplication>(arguments));
+        for (auto container_id : { work_id, banking_id }) {
+            auto session = WebView::Application::session_for_new_view(IsPrivate::No, container_id);
+            EXPECT(!cookie_value(*session, "account"sv).has_value());
+            EXPECT(!stored_item(*session).has_value());
+            EXPECT(!session->hsts_store->is_known_hsts_host("shop.example"sv));
+        }
+    }
+}
+
 TEST_CASE(removing_a_container_deletes_its_site_data)
 {
     Test::HeadlessTestEnvironment environment { "TestContainerSessions"sv };

@@ -67,6 +67,10 @@ public:
     };
     void for_each_session(Function<void(BrowsingSession&, HasOwnPermissionDefaults)> const&) const;
 
+    // Makes the session of every container that the store holds, for what has to reach the site data of them all,
+    // including the containers that no tab has used in this run.
+    void make_session_of_every_container();
+
     // Called with each session once it is made, before anything uses it.
     Function<void(BrowsingSession&, HasOwnPermissionDefaults)> on_session_made;
 

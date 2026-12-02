@@ -2930,7 +2930,9 @@ NonnullRefPtr<Core::Promise<Application::BrowsingDataSizes>> Application::estima
             sizes.site_data_size_since_requested_time = cookie_sizes.since_requested_time + storage_sizes.since_requested_time;
             sizes.total_site_data_size = cookie_sizes.total + storage_sizes.total;
 
-            // NB: A container whose session was not made in this run is not counted, and not cleared either.
+            // NB: Clearing covers every container, so the ones no tab has used in this run are counted too.
+            if (m_container_sessions)
+                m_container_sessions->make_session_of_every_container();
             for_each_container_session([&](BrowsingSession& session, auto) {
                 auto container_cookie_sizes = session.cookie_jar->estimate_storage_size_accessed_since(since);
                 auto container_storage_sizes = session.storage_jar->estimate_storage_size_accessed_since(since);
@@ -2985,6 +2987,9 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
             private_session->hsts_store->remove_policies_observed_since(options.since);
         }
 
+        // NB: A container that no tab has used in this run still has what it saved in earlier ones.
+        if (m_container_sessions)
+            m_container_sessions->make_session_of_every_container();
         for_each_container_session([&](BrowsingSession& session, auto) {
             session.cookie_jar->expire_cookies_accessed_since(options.since);
             session.storage_jar->remove_items_accessed_since(options.since);
