@@ -37,9 +37,12 @@ A container is identified by a `ContainerId`, an unsigned 32-bit number that is 
 sequence and are never used again, not even after the container that had one is removed: the id names a directory on
 disk, and a new container must never find the data of an old one.
 
-A container also has a name and a color, which only exist to let the user tell containers apart. Names are at most 32
-code points, hold no control characters, and are unique. The color is one of eight fixed colors, so that every UI can
-draw them and none of them is hard to tell from another. There can be at most 64 containers.
+A container also has a name, a color and an icon, which only exist to let the user tell containers apart. Names are at
+most 32 code points, hold no control characters, and are unique. The color is one of eight fixed colors (blue,
+turquoise, green, yellow, orange, red, pink, purple), so that every UI can draw them and none of them is hard to tell
+from another. The icon is one of eight fixed icons (circle, person, briefcase, money, cart, gift, heart, star), for
+the same reason: the store only knows their names, and each UI draws them its own way. There can be at most 64
+containers.
 
 ### The container store
 
@@ -51,8 +54,8 @@ are assigned to them. It is saved as `Containers.json` in the profile's configur
     "version": 1,
     "nextId": 3,
     "containers": [
-        { "id": 1, "name": "Work", "color": "blue" },
-        { "id": 2, "name": "Shopping", "color": "orange" }
+        { "id": 1, "name": "Work", "color": "blue", "icon": "briefcase" },
+        { "id": 2, "name": "Shopping", "color": "orange", "icon": "cart" }
     ],
     "siteAssignments": [
         { "site": "intranet.example", "container": 1 }
@@ -63,8 +66,9 @@ are assigned to them. It is saved as `Containers.json` in the profile's configur
 The file is written whenever the store changes. A file that cannot be understood is never overwritten and is never
 taken to mean that there are no containers: the store then starts empty, refuses to save, and reports that it does not
 know every container, which keeps the browser from deleting the data of containers it merely failed to read. Entries
-that are wrong on their own (an id of 0, a duplicate, an unknown color, an assignment to a container that does not
-exist) are dropped one at a time.
+that are wrong on their own (an id of 0, a duplicate, an assignment to a container that does not exist) are dropped
+one at a time. A container with a color or an icon that this version does not know keeps its place and gets the first
+color or the plainest icon, and so does a container that was saved before containers had icons.
 
 ### Sessions and where their data lives
 
@@ -108,10 +112,41 @@ things needed work of their own:
 
 ### Removing a container
 
-Removing a container takes it out of the store at once, together with its site assignments. If no session was made
-for it in this run, its directories are deleted at once. Otherwise processes still hold its files open, and the data
-is deleted at the next start, when the browser removes every `Containers/<id>` directory whose id the store does not
-hold. That sweep is skipped when the store does not know every container.
+Removing a container takes it out of the store at once, together with its site assignments, and closes its tabs
+(`Application::remove_container()`). The pages of those tabs are not asked whether they mind: the user is asked
+instead, before the container is removed.
+
+If no session was made for the container in this run, its directories are deleted at once. Otherwise its processes
+still hold its files open, so what the files hold is erased at once instead: the cookies, the storage, the HSTS
+policies, the permission decisions and the HTTP caches. The emptied files are deleted at the next start, when the
+browser removes every `Containers/<id>` directory whose id the store does not hold. That sweep is skipped when the
+store does not know every container.
+
+A page that is in the middle of closing can still store something after the erasing. That is deleted with the
+directories at the next start, and no tab can read it before then, because nothing opens a tab in a container the
+store does not hold.
+
+### Clearing browsing data
+
+"Clear browsing data" clears the tabs that are in no container and every container, including the containers that no
+tab has used in this run. The session of each container is made before the sizes are counted and before anything is
+cleared, which opens its database. The HTTP caches of containers without a running RequestServer are cleared as
+directories, in the same way as those of the ordinary session's sites.
+
+### The settings page
+
+`about:settings` has a Containers section (`Base/res/ladybird/about-pages/settings/containers.js`). It lists the
+containers and lets the user add one, rename it, give it another color or icon, and remove it. Removing takes a second
+click on a button that says that the tabs close and the site data is deleted.
+
+`SettingsUI` sends the containers with the other settings, under `containers`, along with the colors and icons there
+are and the limits on names and on the number of containers. It observes the store, so every open settings page
+follows a change, whatever made it. The page asks for changes with `addContainer`, `updateContainer` and
+`removeContainer`, and hears back in `containerResult` whether the change was made, with the store's sentence for the
+user when it was not.
+
+When the file of the containers could not be understood, the page says that the containers it shows will not be
+saved.
 
 ### Assigning sites to containers
 
@@ -128,30 +163,34 @@ The user can say that a site always opens in a certain container. The rules that
   instead. A navigation to a site that is not assigned stays where it is, in whatever container the tab is in.
 - Private windows never leave private browsing: the rules do not apply there.
 
-The rules and their storage exist. Nothing asks them at navigation time yet, see below.
+The rules and their storage exist. Nothing asks them at navigation time yet, and the settings page does not offer to
+assign sites until something does, see below.
 
 ## Tests
 
 - The Rust crate has unit tests for parsing sites, for precedence and for the decision table. They run in CI through
   `test_rust_crate`.
 - `Tests/LibWebCommon/TestContainerSiteAssignments.cpp` covers the C++ side of the same rules.
-- `Tests/LibWebView/TestContainerStore.cpp` covers names, colors, ids that are never reused, saving and loading, and
-  files that are damaged in each of the ways described above.
+- `Tests/LibWebView/TestContainerStore.cpp` covers names, colors, icons, ids that are never reused, saving and
+  loading, files from before containers had icons, and files that are damaged in each of the ways described above.
 - `Tests/LibWebView/TestContainerSessions.cpp` loads the same origin in tabs of two containers and in a tab of none
   and checks that cookies, local storage, shared workers and `BroadcastChannel` are not shared, that each
   container has an HTTP cache directory of its own, that a tab opened by a page stays in the container, that a
-  container finds its data again after a restart, and that removing a container deletes its data.
+  container finds its data again after a restart, that removing a container closes its tabs, leaves the tabs of
+  other containers alone and deletes or erases its data, and that clearing browsing data reaches containers that no
+  tab has used since the start.
+- `Tests/LibWebView/test-webdriver-container-settings.py` drives the Containers section of `about:settings`: it adds,
+  changes and removes containers, checks the names that are refused, and checks `Containers.json` and a restart.
 
 ## What is not done yet
 
-- The Qt UI: a color and a name on the tab, "new tab in container", and telling the UI which container a view is in.
+- The Qt UI: a color, an icon and a name on the tab, "new tab in container", and telling the UI which container a view
+  is in.
 - Asking the site assignment rules when a tab navigates, and moving the navigation to a tab in the right container.
-- A page in `about:settings` to add, rename, recolor and remove containers and to assign sites.
+- Assigning sites to containers in `about:settings`, once the rules are applied when a tab navigates.
 - Restoring the container of each tab when a session is restored.
-- A proxy per container. This waits for the proxy settings of issue #3.
 - Downloads in a container are not listed again after a restart, because the list does not record a container yet.
 - A notification that opens a tab opens it in no container.
 - The limit on worker processes is counted for ordinary and private sessions, not per container.
-- "Clear browsing data" covers the containers that were used in this run, not the ones that only have data on disk.
 - The permission lists in `about:settings` show the decisions of the tabs that are in no container.
 - Tor stream isolation per container (issue #7) can hang off the same session.
