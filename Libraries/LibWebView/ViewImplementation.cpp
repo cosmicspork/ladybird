@@ -895,6 +895,9 @@ void ViewImplementation::load_from_browser_ui(URL::URL const& url, Web::Bindings
 // source is still that page.
 void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation, LocalFileAccess local_file_access)
 {
+    if (open_in_assigned_container_instead(navigation.url))
+        return;
+
     if (on_before_browser_initiated_navigation)
         on_before_browser_initiated_navigation();
 
@@ -911,6 +914,36 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
     if (traversable().has_uncommitted_navigation())
         set_loading_state(true);
     dump_session_history("load"sv);
+}
+
+// AD-HOC: The user can assign a site to a container, and its pages then open in that container wherever they are
+//         asked for. A tab never changes its container, so the page gets a new tab of the right one.
+bool ViewImplementation::open_in_assigned_container_instead(URL::URL const& url)
+{
+    auto assigned_container = Application::container_to_open_in(url, is_private(), container_id());
+    if (!assigned_container.has_value())
+        return false;
+
+    auto* new_view = create_view_for_new_tab_in_container(*assigned_container);
+    if (!new_view) {
+        if (auto opened_view = Application::the().open_blank_new_tab_in_container(*assigned_container, Web::HTML::ActivateTab::Yes, *this); opened_view.has_value())
+            new_view = &opened_view.value();
+    }
+    // NB: A browser that cannot open tabs, such as one without a window, shows the page where it was asked for.
+    if (!new_view)
+        return false;
+
+    // NB: The new tab asks for the address only. What the navigation carried besides, such as the page that asked for
+    //     it or the fields of a form, belongs to the container that this tab is in.
+    new_view->load_from_browser_ui(url);
+
+    // A tab that was only opened to show this page would be left behind empty.
+    auto has_shown_nothing = traversable().active_document().is_initial_about_blank()
+        || (!can_navigate_back() && traversable().active_document_url() == Application::settings().new_tab_page_url());
+    if (auto display_page = traversable().display_page(); has_shown_nothing && display_page && display_page->is_open())
+        force_close();
+
+    return true;
 }
 
 void ViewImplementation::open_url_in_new_tab(URL::URL const& url, Web::HTML::ActivateTab activate_tab)

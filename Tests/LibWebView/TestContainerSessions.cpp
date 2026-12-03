@@ -828,3 +828,197 @@ TEST_CASE(removing_a_container_closes_its_tabs)
     auto ordinary_reader = open("/page"sv, {});
     EXPECT(wait_for_report(*ordinary_reader).script_cookie.contains("script=ordinary"sv));
 }
+
+namespace {
+
+// Finds the tabs that the browser opened by itself, which a headless view keeps as views of its own.
+class OpenedTabs {
+public:
+    void know(WebView::ViewImplementation& view) { m_known.append(&view); }
+
+    size_t count_of_new_tabs() const
+    {
+        size_t count = 0;
+        WebView::ViewImplementation::for_each_view([&](auto& view) {
+            if (!m_known.contains_slow(&view))
+                ++count;
+            return IterationDecision::Continue;
+        });
+        return count;
+    }
+
+    // Waits for a tab that was not there before, and returns it.
+    WebView::HeadlessWebView& wait_for_new_tab()
+    {
+        WebView::ViewImplementation* new_tab = nullptr;
+        Core::EventLoop::current().spin_until([&] {
+            WebView::ViewImplementation::for_each_view([&](auto& view) {
+                if (m_known.contains_slow(&view))
+                    return IterationDecision::Continue;
+                new_tab = &view;
+                return IterationDecision::Break;
+            });
+            return new_tab != nullptr;
+        });
+        m_known.append(new_tab);
+        return static_cast<WebView::HeadlessWebView&>(*new_tab);
+    }
+
+private:
+    Vector<WebView::ViewImplementation*> m_known;
+};
+
+}
+
+TEST_CASE(a_page_of_an_assigned_site_opens_in_a_tab_of_its_container)
+{
+    Test::HeadlessTestEnvironment environment { "TestContainerSessions"sv, 120 };
+    auto app = TRY_OR_FAIL(environment.create_application());
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv).string()));
+
+    auto& containers = WebView::Application::containers();
+    auto work = TRY_OR_FAIL(containers.add("Work"sv, ContainerColor::Blue));
+    auto banking = TRY_OR_FAIL(containers.add("Banking"sv, ContainerColor::Green));
+
+    PageServer server;
+    auto open = [&](StringView path_and_query, Optional<ContainerId> container_id, IsPrivate is_private = IsPrivate::No) {
+        auto tab = WebView::HeadlessWebView::create(theme, { 800, 600 }, is_private, container_id);
+        tab->load_from_browser_ui(server.url(path_and_query));
+        return tab;
+    };
+
+    // While the site is assigned to no container, every tab shows it in the container that the tab is in.
+    auto work_tab = open("/page?write=work"sv, work.id);
+    auto banking_tab = open("/page?write=banking"sv, banking.id);
+    auto ordinary_tab = open("/page?write=ordinary"sv, {});
+    auto private_tab = open("/page?write=private"sv, {}, IsPrivate::Yes);
+
+    OpenedTabs opened_tabs;
+    bool closed_a_tab_that_showed_a_page = false;
+    for (auto* tab : { work_tab.ptr(), banking_tab.ptr(), ordinary_tab.ptr(), private_tab.ptr() }) {
+        EXPECT(wait_for_report(*tab).found_nothing());
+        opened_tabs.know(*tab);
+        tab->on_close = [&] { closed_a_tab_that_showed_a_page = true; };
+    }
+    EXPECT(opened_tabs.count_of_new_tabs() == 0);
+
+    // The user says that the site always opens in Work, by any address of it.
+    auto site = TRY_OR_FAIL(containers.assign_site(server.url("/somewhere"sv).serialize(), work.id));
+    EXPECT_EQ(site, "127.0.0.1"_string);
+
+    // A tab of no container that is asked for a page of the site does not load it. A new tab of Work does, with what
+    // the site stored in Work.
+    auto page_of_ordinary_tab = ordinary_tab->url();
+    ordinary_tab->load_from_browser_ui(server.url("/page?from=ordinary"sv));
+    auto& moved_from_ordinary = opened_tabs.wait_for_new_tab();
+    EXPECT_EQ(moved_from_ordinary.container_id(), work.id);
+    EXPECT_EQ(&moved_from_ordinary.session(), &work_tab->session());
+    auto report = wait_for_report(moved_from_ordinary);
+    EXPECT(report.http_cookie.contains("http=work"sv));
+    EXPECT(report.script_cookie.contains("script=work"sv));
+    EXPECT_EQ(report.local, "work"sv);
+    EXPECT_EQ(moved_from_ordinary.url(), server.url("/page?from=ordinary"sv));
+
+    // The tab that was asked keeps the page it was showing.
+    EXPECT_EQ(ordinary_tab->url(), page_of_ordinary_tab);
+    EXPECT(ordinary_tab->page().is_open());
+
+    // The same goes for a tab of another container, and for a page that a page navigates to itself.
+    banking_tab->run_javascript("location.href = '/page?from=banking'"_string);
+    auto& moved_from_banking = opened_tabs.wait_for_new_tab();
+    EXPECT_EQ(moved_from_banking.container_id(), work.id);
+    EXPECT(wait_for_report(moved_from_banking).script_cookie.contains("script=work"sv));
+    EXPECT_EQ(moved_from_banking.url(), server.url("/page?from=banking"sv));
+    EXPECT_EQ(banking_tab->url(), server.url("/page?write=banking"sv));
+
+    // A tab that has shown nothing yet was only opened for the page, and closes instead of staying behind empty.
+    auto fresh_tab = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    opened_tabs.know(*fresh_tab);
+    bool closed_fresh_tab = false;
+    fresh_tab->on_close = [&] { closed_fresh_tab = true; };
+    fresh_tab->load_from_browser_ui(server.url("/page?from=fresh"sv));
+    auto& moved_from_fresh = opened_tabs.wait_for_new_tab();
+    EXPECT_EQ(moved_from_fresh.container_id(), work.id);
+    EXPECT(wait_for_report(moved_from_fresh).script_cookie.contains("script=work"sv));
+    Core::EventLoop::current().spin_until([&] { return closed_fresh_tab; });
+
+    // A tab of Work shows the page itself.
+    work_tab->load_from_browser_ui(server.url("/page?from=work"sv));
+    Core::EventLoop::current().spin_until([&] { return work_tab->url() == server.url("/page?from=work"sv) && report_of(*work_tab).has_value(); });
+    EXPECT(report_of(*work_tab)->script_cookie.contains("script=work"sv));
+
+    // A private window never leaves private browsing.
+    private_tab->load_from_browser_ui(server.url("/page?from=private"sv));
+    Core::EventLoop::current().spin_until([&] { return private_tab->url() == server.url("/page?from=private"sv) && report_of(*private_tab).has_value(); });
+    EXPECT(report_of(*private_tab)->script_cookie.contains("script=private"sv));
+
+    EXPECT(opened_tabs.count_of_new_tabs() == 0);
+    EXPECT(!closed_a_tab_that_showed_a_page);
+
+    // Once the site is assigned to nothing anymore, a tab shows it wherever it is asked for again.
+    EXPECT(containers.unassign_site(site));
+    ordinary_tab->load_from_browser_ui(server.url("/page?from=ordinary-again"sv));
+    Core::EventLoop::current().spin_until([&] { return ordinary_tab->url() == server.url("/page?from=ordinary-again"sv) && report_of(*ordinary_tab).has_value(); });
+    EXPECT(report_of(*ordinary_tab)->script_cookie.contains("script=ordinary"sv));
+    EXPECT(opened_tabs.count_of_new_tabs() == 0);
+}
+
+TEST_CASE(a_tab_that_a_page_opens_for_an_assigned_site_is_in_its_container)
+{
+    Test::HeadlessTestEnvironment environment { "TestContainerSessions"sv, 120 };
+    auto app = TRY_OR_FAIL(environment.create_application<PopUpApplication>());
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv).string()));
+
+    auto& containers = WebView::Application::containers();
+    auto work = TRY_OR_FAIL(containers.add("Work"sv, ContainerColor::Blue));
+    PageServer server;
+
+    auto work_tab = WebView::HeadlessWebView::create(theme, { 800, 600 }, IsPrivate::No, work.id);
+    work_tab->load_from_browser_ui(server.url("/page?write=work"sv));
+    auto ordinary_tab = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    ordinary_tab->load_from_browser_ui(server.url("/page?write=ordinary"sv));
+    (void)wait_for_report(*work_tab);
+    (void)wait_for_report(*ordinary_tab);
+
+    TRY_OR_FAIL(containers.assign_site("127.0.0.1"sv, work.id));
+
+    // The tab that the page opens is one of no container, like the page's own. It closes before it loads anything,
+    // and the page gets a tab of Work.
+    ordinary_tab->run_javascript("window.open('/page?from=script', '_blank', 'noopener')"_string);
+
+    WebView::ViewImplementation* tab_of_work = nullptr;
+    Core::EventLoop::current().spin_until([&] {
+        size_t count = 0;
+        tab_of_work = nullptr;
+        WebView::ViewImplementation::for_each_view([&](auto& view) {
+            ++count;
+            if (&view != work_tab.ptr() && view.container_id() == work.id)
+                tab_of_work = &view;
+            return IterationDecision::Continue;
+        });
+        return tab_of_work != nullptr && count == 3;
+    });
+
+    auto& opened_tab = static_cast<WebView::HeadlessWebView&>(*tab_of_work);
+    auto report = wait_for_report(opened_tab);
+    EXPECT(report.script_cookie.contains("script=work"sv));
+    EXPECT(!report.script_cookie.contains("ordinary"sv));
+    EXPECT_EQ(opened_tab.url(), server.url("/page?from=script"sv));
+    EXPECT_EQ(ordinary_tab->url(), server.url("/page?write=ordinary"sv));
+
+    // A link that the user opens in a new tab goes the same way.
+    ordinary_tab->open_url_in_new_tab(server.url("/page?from=link"sv), Web::HTML::ActivateTab::No);
+    WebView::ViewImplementation* second_tab_of_work = nullptr;
+    Core::EventLoop::current().spin_until([&] {
+        size_t count = 0;
+        second_tab_of_work = nullptr;
+        WebView::ViewImplementation::for_each_view([&](auto& view) {
+            ++count;
+            if (&view != work_tab.ptr() && &view != tab_of_work && view.container_id() == work.id)
+                second_tab_of_work = &view;
+            return IterationDecision::Continue;
+        });
+        return second_tab_of_work != nullptr && count == 4;
+    });
+    EXPECT(wait_for_report(static_cast<WebView::HeadlessWebView&>(*second_tab_of_work)).script_cookie.contains("script=work"sv));
+}

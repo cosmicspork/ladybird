@@ -148,6 +148,10 @@ public:
     BrowsingSession& session() const { return *m_session; }
     // The container this view's tab is in, if it is in one.
     Optional<ContainerId> container_id() const { return m_session->container_id(); }
+    // Opens the URL in a new tab of the container that the user assigned its site to, if there is one and this tab is
+    // not in it, and returns whether it did. This tab is then not to load the URL. It closes if it has shown nothing
+    // yet, and stays as it is otherwise.
+    bool open_in_assigned_container_instead(URL::URL const&);
 
     // Asks the user, unless an identical prompt is already up, in which case its answer goes to every request for it.
     void request_permission_prompt(PermissionPromptRequest, PermissionPromptCallback);
@@ -917,6 +921,8 @@ protected:
 
     // The view to show a tab or window opened from this view in, or null for the application to open one of its own.
     virtual ViewImplementation* create_view_for_new_tab_or_window(IsPrivate) { return nullptr; }
+    // The same for a tab of a container, which is never private.
+    virtual ViewImplementation* create_view_for_new_tab_in_container(ContainerId) { return nullptr; }
     void apply_zoom_for_current_host();
     void send_force_dark_to_embedded_page(WebContentPage&) const;
     void send_force_dark_to_embedded_pages() const;

@@ -779,6 +779,13 @@ void WebContentPage::did_request_navigation_of_navigable(Web::HTML::CrossProcess
     //    3. Set initiatorOriginSnapshot to sourceDocument's origin.
     navigation.initiator_origin_snapshot = source_document.origin();
 
+    // AD-HOC: A page of a site that the user assigned to a container opens in a tab of that container instead. Only a
+    //         tab is in a container of its own: a frame is in that of the tab it is part of.
+    if (target->is_top_level_traversable()) {
+        if (auto view = target->top_level_traversable().view(); view.has_value() && view->open_in_assigned_container_instead(navigation.url))
+            return;
+    }
+
     target->begin_navigation(move(navigation), move(source_page), client().local_file_access());
 }
 

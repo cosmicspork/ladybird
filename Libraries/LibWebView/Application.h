@@ -228,6 +228,9 @@ public:
     static ContainerStore& containers();
     // Removes the container, closes its tabs without asking their pages, and erases what the container saved.
     ErrorOr<void> remove_container(ContainerId);
+    // The container that the user assigned the site of the URL to, if a tab like the one described is not to show the
+    // page itself. See ContainerSiteAssignments::container_to_open_in().
+    static Optional<ContainerId> container_to_open_in(URL::URL const&, IsPrivate, Optional<ContainerId> current_container);
 
     // Whether the windows and tabs of this run are kept for the next one. A headless run, a browser that WebDriver drives,
     // and one that logs process statistics never join a browser already running on their profile, so they keep none.
@@ -331,6 +334,8 @@ public:
     virtual Optional<ViewImplementation&> activate_tab_with_url(URL::URL const&, URL::ExcludeFragment) const { return {}; }
 
     virtual Optional<ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab, ViewImplementation const* = nullptr) const { return {}; }
+    // A blank tab of the container, next to the tab of the given view and otherwise like it.
+    virtual Optional<ViewImplementation&> open_blank_new_tab_in_container(ContainerId, Web::HTML::ActivateTab, ViewImplementation const&) const { return {}; }
     virtual void open_url_in_new_tab(URL::URL const&, Web::HTML::ActivateTab, ViewImplementation const* source_view = nullptr) const;
     virtual void activate_or_open_tab_with_url(URL::URL const&) const;
     virtual void open_urls_in_new_tabs(ReadonlySpan<URL::URL>) const;

@@ -5,6 +5,7 @@
  */
 
 #include <LibCore/EventLoop.h>
+#include <LibWebView/Application.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/PictureInPictureWindow.h>
 
@@ -240,6 +241,16 @@ ViewImplementation* HeadlessWebView::create_view_for_new_tab_or_window(IsPrivate
 {
     // NB: What a tab of a container opens stays in the container, unless it is opened in a private window.
     return &adopt_child_web_view(HeadlessWebView::create(m_theme, m_viewport_size, is_private, container_id()));
+}
+
+ViewImplementation* HeadlessWebView::create_view_for_new_tab_in_container(ContainerId container_id)
+{
+    // NB: A headless browser that was started to show one page has this view to show it in, and no other.
+    auto const& browser_options = Application::browser_options();
+    if (browser_options.headless_mode != HeadlessMode::Test && !browser_options.webdriver_browser_endpoint.has_value())
+        return nullptr;
+
+    return &adopt_child_web_view(HeadlessWebView::create(m_theme, m_viewport_size, IsPrivate::No, container_id));
 }
 
 void HeadlessWebView::discard_child_web_view(HeadlessWebView& child_web_view)
