@@ -16,6 +16,15 @@ const containerRemove = document.querySelector("#container-remove");
 const containerRemoveConfirmation = document.querySelector("#container-remove-confirmation");
 const containerRemoveConfirm = document.querySelector("#container-remove-confirm");
 
+const containerSitesTitle = document.querySelector("#container-sites-title");
+const containerSites = document.querySelector("#container-sites");
+const containerSitesEmpty = document.querySelector("#container-sites-empty");
+const containerSiteAddRow = document.querySelector("#container-site-add-row");
+const containerSite = document.querySelector("#container-site");
+const containerSiteContainer = document.querySelector("#container-site-container");
+const containerSiteAdd = document.querySelector("#container-site-add");
+const containerSiteError = document.querySelector("#container-site-error");
+
 // How each of the colors a container can have is drawn on this page.
 const COLORS = {
     blue: "#37adff",
@@ -42,7 +51,7 @@ const ICONS = {
     star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />',
 };
 
-let CONTAINERS = { list: [], colors: [], icons: [], maximumNameLength: 32, maximumCount: 64, saved: true };
+let CONTAINERS = { list: [], sites: [], colors: [], icons: [], maximumNameLength: 32, maximumCount: 64, saved: true };
 
 // The container the dialog is editing, or null while it is adding one.
 let editedContainerId = null;
@@ -55,6 +64,109 @@ function iconSVG(icon) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[icon] || ICONS.circle}</svg>`;
 }
 
+function containerBadge(container) {
+    const badge = document.createElement("span");
+    badge.className = "container-badge";
+    badge.style.color = COLORS[container.color] || UNKNOWN_COLOR;
+    badge.innerHTML = iconSVG(container.icon);
+    return badge;
+}
+
+function showContainerSiteError(message) {
+    containerSiteError.textContent = message;
+    containerSiteError.classList.toggle("hidden", !message);
+    containerSite.classList.toggle("error", !!message);
+}
+
+// The sites that always open in a container. There is nothing to assign a site to before there is a container.
+function renderContainerSites() {
+    document.querySelectorAll(".container-site-row").forEach(row => row.remove());
+
+    const list = CONTAINERS.list || [];
+    const sites = CONTAINERS.sites || [];
+    containerSitesTitle.classList.toggle("hidden", list.length === 0);
+    containerSites.classList.toggle("hidden", list.length === 0);
+    containerSitesEmpty.classList.toggle("hidden", sites.length !== 0);
+
+    // The container that was chosen stays chosen while it exists, whatever else changes.
+    const chosen = containerSiteContainer.value;
+    containerSiteContainer.replaceChildren();
+    list.forEach(container => {
+        const option = document.createElement("option");
+        option.value = container.id;
+        option.textContent = container.name;
+        containerSiteContainer.appendChild(option);
+    });
+    if (list.some(container => String(container.id) === chosen)) {
+        containerSiteContainer.value = chosen;
+    }
+
+    sites.forEach(assignment => {
+        const container = list.find(candidate => candidate.id === assignment.container);
+        if (!container) {
+            return;
+        }
+
+        const site = document.createElement("span");
+        site.className = "container-site-name";
+        site.textContent = assignment.site;
+
+        const name = document.createElement("span");
+        name.className = "container-name";
+        name.textContent = container.name;
+
+        const label = document.createElement("span");
+        label.className = "container-label";
+        label.appendChild(containerBadge(container));
+        label.appendChild(name);
+
+        const remove = document.createElement("button");
+        remove.className = "secondary-button";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", `Stop opening ${assignment.site} in ${container.name}`);
+        remove.addEventListener("click", () => {
+            ladybird.sendMessage("unassignContainerSite", { site: assignment.site });
+        });
+
+        const controls = document.createElement("div");
+        controls.className = "container-site-controls";
+        controls.appendChild(label);
+        controls.appendChild(remove);
+
+        const row = document.createElement("div");
+        row.className = "card-group inline-container control-row container-site-row";
+        row.dataset.site = assignment.site;
+        row.dataset.containerId = container.id;
+        row.appendChild(site);
+        row.appendChild(controls);
+
+        containerSiteAddRow.before(row);
+    });
+}
+
+function assignContainerSite() {
+    const site = containerSite.value.trim();
+    const id = Number(containerSiteContainer.value);
+
+    if (site.length === 0 || !containerSiteContainer.value) {
+        containerSite.classList.toggle("error", site.length === 0);
+        return;
+    }
+
+    ladybird.sendMessage("assignContainerSite", { site, id });
+}
+
+function containerSiteResult(result) {
+    if (result.operation !== "assignSite") {
+        return;
+    }
+
+    showContainerSiteError(result.error || "");
+    if (!result.error) {
+        containerSite.value = "";
+    }
+}
+
 function renderContainers() {
     document.querySelectorAll(".container-row").forEach(row => row.remove());
 
@@ -64,18 +176,13 @@ function renderContainers() {
     containerAdd.disabled = list.length >= CONTAINERS.maximumCount;
 
     list.forEach(container => {
-        const badge = document.createElement("span");
-        badge.className = "container-badge";
-        badge.style.color = COLORS[container.color] || UNKNOWN_COLOR;
-        badge.innerHTML = iconSVG(container.icon);
-
         const name = document.createElement("span");
         name.className = "container-name";
         name.textContent = container.name;
 
         const label = document.createElement("span");
         label.className = "container-label";
-        label.appendChild(badge);
+        label.appendChild(containerBadge(container));
         label.appendChild(name);
 
         const edit = document.createElement("button");
@@ -189,6 +296,11 @@ function saveContainer() {
 }
 
 function containerResult(result) {
+    if (result.operation === "assignSite" || result.operation === "unassignSite") {
+        containerSiteResult(result);
+        return;
+    }
+
     if (!containerDialog.open) {
         return;
     }
@@ -216,6 +328,14 @@ containerRemove.addEventListener("click", () => {
     containerRemoveConfirmation.classList.remove("hidden");
 });
 
+containerSiteAdd.addEventListener("click", assignContainerSite);
+
+containerSite.addEventListener("keydown", event => {
+    if (event.key === "Enter") assignContainerSite();
+});
+
+containerSite.addEventListener("input", () => showContainerSiteError(""));
+
 containerRemoveConfirm.addEventListener("click", () => {
     if (editedContainerId !== null) {
         ladybird.sendMessage("removeContainer", { id: editedContainerId });
@@ -230,6 +350,7 @@ document.addEventListener("WebUIMessage", event => {
 
         CONTAINERS = event.detail.data.containers || CONTAINERS;
         renderContainers();
+        renderContainerSites();
     } else if (event.detail.name === "containerResult") {
         containerResult(event.detail.data);
     }

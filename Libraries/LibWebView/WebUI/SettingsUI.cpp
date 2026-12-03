@@ -259,6 +259,12 @@ void SettingsUI::register_interfaces()
     register_interface("removeContainer"sv, [this](auto const& data) {
         remove_container(data);
     });
+    register_interface("assignContainerSite"sv, [this](auto const& data) {
+        assign_container_site(data);
+    });
+    register_interface("unassignContainerSite"sv, [this](auto const& data) {
+        unassign_container_site(data);
+    });
 }
 
 void SettingsUI::load_features()
@@ -297,8 +303,18 @@ static JsonObject serialize_containers()
     for (auto icon : all_container_icons())
         icons.must_append(MUST(String::from_utf8(container_icon_to_string(icon))));
 
+    // The sites that always open in a certain container, in the order they were assigned.
+    JsonArray sites;
+    for (auto const& [site, container] : store.site_assignments().sites()) {
+        JsonObject object;
+        object.set("site"sv, site);
+        object.set("container"sv, container);
+        sites.must_append(move(object));
+    }
+
     JsonObject containers;
     containers.set("list"sv, move(list));
+    containers.set("sites"sv, move(sites));
     containers.set("colors"sv, move(colors));
     containers.set("icons"sv, move(icons));
     containers.set("maximumNameLength"sv, static_cast<u64>(ContainerStore::maximum_name_length));
@@ -1083,6 +1099,36 @@ void SettingsUI::remove_container(JsonValue const& value)
         report_container_result("remove"_string, MUST(String::formatted("{}", result.error())));
     else
         report_container_result("remove"_string, {});
+}
+
+void SettingsUI::assign_container_site(JsonValue const& value)
+{
+    if (!value.is_object())
+        return;
+
+    auto site = value.as_object().get_string("site"sv);
+    auto id = value.as_object().get_integer<ContainerId>("id"sv);
+    if (!site.has_value() || !id.has_value())
+        return;
+
+    if (auto result = Application::containers().assign_site(*site, *id); result.is_error())
+        report_container_result("assignSite"_string, MUST(String::formatted("{}", result.error())));
+    else
+        report_container_result("assignSite"_string, {});
+}
+
+void SettingsUI::unassign_container_site(JsonValue const& value)
+{
+    if (!value.is_object())
+        return;
+
+    auto site = value.as_object().get_string("site"sv);
+    if (!site.has_value())
+        return;
+
+    // NB: A site that is not assigned anymore was unassigned from somewhere else, which the page hears about anyway.
+    (void)Application::containers().unassign_site(*site);
+    report_container_result("unassignSite"_string, {});
 }
 
 void SettingsUI::report_container_result(String operation, Optional<String> error)
