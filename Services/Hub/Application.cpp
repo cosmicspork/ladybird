@@ -147,6 +147,22 @@ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML
     return view;
 }
 
+Optional<WebView::ViewImplementation&> Application::open_blank_new_tab_in_container(WebView::ContainerId container_id, Web::HTML::ActivateTab activate_tab, WebView::ViewImplementation const& related_view) const
+{
+    auto* ui = ConnectionFromUI::the();
+    if (!ui)
+        return WebView::Application::open_blank_new_tab_in_container(container_id, activate_tab, related_view);
+
+    // NB: A private view is in no container, and nothing asks for a container tab next to one.
+    VERIFY(related_view.is_private() == WebView::IsPrivate::No);
+
+    auto initial_state = static_cast<View const&>(related_view).initial_state_for_related_view();
+    initial_state.container_id = container_id;
+    auto& view = const_cast<Application&>(*this).create_view(move(initial_state));
+    ui->async_app_open_view_in_new_tab(view.view_id(), related_view.view_id(), view.is_private(), activate_tab);
+    return view;
+}
+
 // NB: Which window a tab goes to must not depend on what is active once the UI reads the message. A tab must stay in
 //     the browsing session of the page that opened it. With no such page, the active view here is the one that was
 //     active when the UI sent what led to this, since the UI's messages arrive in order.

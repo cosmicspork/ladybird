@@ -1295,6 +1295,17 @@ ErrorOr<void> Application::remove_container(ContainerId container_id)
     return {};
 }
 
+Optional<ContainerId> Application::container_to_open_in(URL::URL const& url, IsPrivate is_private, Optional<ContainerId> current_container)
+{
+    // NB: Views are made before the containers are read, and navigate after they are gone at shutdown.
+    auto* application = s_the;
+    if (!application || !application->m_container_sessions)
+        return {};
+
+    auto tab_is_private = is_private == IsPrivate::Yes ? ContainerSiteAssignments::TabIsPrivate::Yes : ContainerSiteAssignments::TabIsPrivate::No;
+    return application->m_container_sessions->store().site_assignments().container_to_open_in(url, tab_is_private, current_container);
+}
+
 void Application::create_container_sessions()
 {
     auto store = ContainerStore::create(LexicalPath::join(profile().paths().config, "Containers.json"sv).string());

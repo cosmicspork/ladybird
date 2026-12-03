@@ -233,6 +233,23 @@
                 margin: 0 0 12px;
             }
 
+            .container-site-name {
+                overflow-wrap: anywhere;
+                min-width: 0;
+            }
+
+            .container-site-controls {
+                display: flex;
+                flex-shrink: 0;
+                align-items: center;
+                gap: 10px;
+            }
+
+            #container-site {
+                flex: 1;
+                min-width: 0;
+            }
+
             .form-row input {
                 flex: 1;
             }
@@ -1436,6 +1453,34 @@
                             <label for="container-add">Add a container</label>
                             <button id="container-add" class="secondary-button">Add…</button>
                         </div>
+                    </div>
+                </div>
+
+                <h3 id="container-sites-title" class="card-title hidden">Sites that always open in a container</h3>
+                <div id="container-sites" class="card hidden">
+                    <div class="card-body">
+                        <p class="description">
+                            A page of one of these sites opens in a tab of its container, wherever you open it from.
+                            This covers the addresses below the site too, such as mail.example.com for example.com.
+                            Private windows are left alone.
+                        </p>
+                        <p id="container-sites-empty" class="card-group description">
+                            No site is assigned to a container yet.
+                        </p>
+                        <div id="container-site-add-row" class="card-group inline-container control-row">
+                            <input
+                                id="container-site"
+                                type="text"
+                                placeholder="example.com"
+                                spellcheck="false"
+                                aria-label="Site"
+                            />
+                            <div class="container-site-controls">
+                                <select id="container-site-container" aria-label="Container"></select>
+                                <button id="container-site-add" class="secondary-button">Add</button>
+                            </div>
+                        </div>
+                        <p id="container-site-error" class="card-group description hidden" role="alert"></p>
                     </div>
                 </div>
             </div>

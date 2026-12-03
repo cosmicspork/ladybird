@@ -145,6 +145,12 @@ follows a change, whatever made it. The page asks for changes with `addContainer
 `removeContainer`, and hears back in `containerResult` whether the change was made, with the store's sentence for the
 user when it was not.
 
+Below the containers, the section lists the sites that always open in a container, each with its container and a
+button that unassigns it, and a row that assigns a site: what the user typed (a host name or a whole address) and one
+of the containers. The list is only shown while there is a container. The page asks with `assignContainerSite` and
+`unassignContainerSite`, and `containerResult` carries the store's sentence when what was typed names no site.
+Assigning a site that is already assigned moves it to the other container.
+
 When the file of the containers could not be understood, the page says that the containers it shows will not be
 saved.
 
@@ -163,8 +169,34 @@ The user can say that a site always opens in a certain container. The rules that
   instead. A navigation to a site that is not assigned stays where it is, in whatever container the tab is in.
 - Private windows never leave private browsing: the rules do not apply there.
 
-The rules and their storage exist. Nothing asks them at navigation time yet, and the settings page does not offer to
-assign sites until something does, see below.
+### Opening an assigned site in its container
+
+A tab never changes its container, so a page that belongs in another container gets a new tab of that container, and
+the tab that was asked for it does not load it. `ViewImplementation::open_in_assigned_container_instead()` does this.
+It is asked in two places, both before anything is requested from the site:
+
+- when the browser itself starts a navigation in a tab (`ViewImplementation::load()`): an address typed in the location
+  bar, a bookmark, a link opened in a new tab, a URL from the command line;
+- when a page asks for a navigation of a tab, its own (`WebContentPage::did_request_navigation_start()`) or one that
+  another process hosts (`WebContentPage::did_request_navigation_of_navigable()`): a link, a form, a script, and the
+  first page of a tab that `window.open()` or a link with a target opened. A frame is not asked about: it is in the
+  container of the tab it is part of.
+
+The new tab is opened next to the tab that was asked, and is activated. It asks for the address only, as if the user
+had typed it there. What the navigation carried besides stays behind in the container it came from: the page that
+asked for it (so no `Referer` crosses containers), and the fields of a posted form.
+
+The tab that was asked stays on the page it was showing. If it has shown nothing yet, because it was only opened for
+this page, it closes instead of staying behind empty. That is a tab whose document is still the first `about:blank`,
+or one that shows the new tab page and has nothing to go back to.
+
+Where the browser has no way to open a tab, the page loads where it was asked for: a headless run that shows one page
+(`--headless` with a URL), and a Hub without a UI. A navigation that WebDriver commands is not moved either, because
+the command waits for that tab to finish loading.
+
+In the Hub, `Application::open_blank_new_tab_in_container()` makes the view of the new tab in the container and tells
+the UI to show it in a tab next to its source, with the message that already shows a view the Hub made
+(`app_open_view_in_new_tab`). The UI needs no knowledge of containers for this.
 
 ## Tests
 
@@ -179,15 +211,25 @@ assign sites until something does, see below.
   container finds its data again after a restart, that removing a container closes its tabs, leaves the tabs of
   other containers alone and deletes or erases its data, and that clearing browsing data reaches containers that no
   tab has used since the start.
+  It also assigns the test site to a container and checks that a tab of no container, a tab of another container (by
+  script) and a new tab each hand the page to a new tab of that container, which finds the container's cookies and
+  storage; that the tab that was asked keeps its page, or closes when it had shown nothing; that a tab of the
+  container itself and a private tab load the page themselves; that a tab opened by `window.open()` or by "open in
+  new tab" ends up in the container; and that unassigning the site ends all of this.
 - `Tests/LibWebView/test-webdriver-container-settings.py` drives the Containers section of `about:settings`: it adds,
-  changes and removes containers, checks the names that are refused, and checks `Containers.json` and a restart.
+  changes and removes containers, checks the names that are refused, and checks `Containers.json` and a restart. It
+  assigns, moves and unassigns sites, checks what is refused as a site, and checks that the sites of a removed
+  container go with it.
 
 ## What is not done yet
 
 - The Qt UI: a color, an icon and a name on the tab, "new tab in container", and telling the UI which container a view
   is in.
-- Asking the site assignment rules when a tab navigates, and moving the navigation to a tab in the right container.
-- Assigning sites to containers in `about:settings`, once the rules are applied when a tab navigates.
+- A redirect to an assigned site is followed in the tab it started in. The process that fetches a page follows its
+  redirects itself, so the rules are only asked about the address a navigation starts with. Until each redirect is
+  checked too, a site can be reached outside its container through a link that redirects to it.
+- Going back or forward, reloading, and restoring a closed tab show a page in the tab it was in, also when its site
+  was assigned to a container since.
 - Restoring the container of each tab when a session is restored.
 - Downloads in a container are not listed again after a restart, because the list does not record a container yet.
 - A notification that opens a tab opens it in no container.

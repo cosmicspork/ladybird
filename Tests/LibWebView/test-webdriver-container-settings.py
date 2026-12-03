@@ -177,12 +177,81 @@ def run_test(webdriver_binary):
                     name,
                 )
 
-            return wait_for_rows, open_settings, fill_dialog, wait_for_error, dialog_state, edit
+            def wait_for_sites(expected, error=""):
+                # Each row is a site and the container it always opens in, in the order they were assigned.
+                return command(
+                    "execute/async",
+                    {
+                        "script": """
+                        const [expected, error, done] = arguments;
+                        const panel = document.querySelector('#tab-containers');
+                        const read = () => Array.from(panel.querySelectorAll('.container-site-row'))
+                            .map(row => [row.dataset.site, row.querySelector('.container-name').textContent]);
+                        const ready = () => JSON.stringify(read()) === JSON.stringify(expected)
+                            && document.querySelector('#container-site-error').textContent === error;
+                        if (ready()) return done(read());
+                        const observer = new MutationObserver(() => {
+                            if (!ready()) return;
+                            observer.disconnect();
+                            done(read());
+                        });
+                        observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+                    """,
+                        "args": [expected, error],
+                    },
+                )
+
+            def assign_site(site, container):
+                script(
+                    """
+                    const [site, container] = arguments;
+                    const input = document.querySelector('#container-site');
+                    input.value = site;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    const select = document.querySelector('#container-site-container');
+                    select.value = Array.from(select.options).find(option => option.textContent === container).value;
+                    document.querySelector('#container-site-add').click();
+                    """,
+                    site,
+                    container,
+                )
+
+            def unassign_site(site):
+                script(
+                    """
+                    const [site] = arguments;
+                    Array.from(document.querySelectorAll('.container-site-row'))
+                        .find(row => row.dataset.site === site)
+                        .querySelector('button')
+                        .click();
+                    """,
+                    site,
+                )
+
+            return (
+                wait_for_rows,
+                open_settings,
+                fill_dialog,
+                wait_for_error,
+                dialog_state,
+                edit,
+                wait_for_sites,
+                assign_site,
+                unassign_site,
+            )
 
         with run_browser(webdriver_binary, directory) as (command, script):
-            wait_for_rows, open_settings, fill_dialog, wait_for_error, dialog_state, edit = page_helpers(
-                command, script
-            )
+            (
+                wait_for_rows,
+                open_settings,
+                fill_dialog,
+                wait_for_error,
+                dialog_state,
+                edit,
+                wait_for_sites,
+                assign_site,
+                unassign_site,
+            ) = page_helpers(command, script)
 
             # The saved container is listed, with the icon a container has when none was saved for it.
             open_settings([["Work", "orange", "circle"]])
@@ -240,12 +309,77 @@ def run_test(webdriver_binary):
             )
             assert [container["id"] for container in saved["containers"]] == [1, banking_id], saved
 
+            # A site can be told to always open in a container. It is saved as the host name of what was typed.
+            assert script("return document.querySelector('#container-sites').classList.contains('hidden');") is False
+            assert script(
+                "return Array.from(document.querySelectorAll('#container-site-container option'))"
+                ".map(option => option.textContent);"
+            ) == ["Office", "Banking"]
+            wait_for_sites([])
+            assert not script("return document.querySelector('#container-sites-empty').classList.contains('hidden');")
+
+            assign_site("https://Bank.Example/login?next=1", "Banking")
+            wait_for_sites([["bank.example", "Banking"]])
+            assert script("return document.querySelector('#container-site').value;") == ""
+            assert script("return document.querySelector('#container-sites-empty').classList.contains('hidden');")
+            assign_site("intranet.example", "Office")
+            wait_for_sites([["bank.example", "Banking"], ["intranet.example", "Office"]])
+            assign_site("mail.intranet.example", "Banking")
+            wait_for_sites(
+                [["bank.example", "Banking"], ["intranet.example", "Office"], ["mail.intranet.example", "Banking"]]
+            )
+
+            # What names no site is refused, and so is a name that would cover every site that ends in it.
+            for not_a_site in ["not a site", "com"]:
+                assign_site(not_a_site, "Office")
+                wait_for_sites(
+                    [["bank.example", "Banking"], ["intranet.example", "Office"], ["mail.intranet.example", "Banking"]],
+                    "This is not the address of a site.",
+                )
+                assert script("return document.querySelector('#container-site').value;") == not_a_site
+
+            # A site is in one container: assigning it again moves it.
+            assign_site("bank.example", "Office")
+            wait_for_sites(
+                [["bank.example", "Office"], ["intranet.example", "Office"], ["mail.intranet.example", "Banking"]]
+            )
+            saved = wait_for_saved(
+                containers_file,
+                lambda saved: (
+                    saved["siteAssignments"]
+                    == [
+                        {"site": "bank.example", "container": 1},
+                        {"site": "intranet.example", "container": 1},
+                        {"site": "mail.intranet.example", "container": banking_id},
+                    ]
+                ),
+            )
+
+            unassign_site("intranet.example")
+            wait_for_sites([["bank.example", "Office"], ["mail.intranet.example", "Banking"]])
+            wait_for_saved(
+                containers_file,
+                lambda saved: (
+                    [assignment["site"] for assignment in saved["siteAssignments"]]
+                    == ["bank.example", "mail.intranet.example"]
+                ),
+            )
+
         # What the settings page saved is what the next launch lists.
         with run_browser(webdriver_binary, directory) as (command, script):
-            wait_for_rows, open_settings, fill_dialog, wait_for_error, dialog_state, edit = page_helpers(
-                command, script
-            )
+            (
+                wait_for_rows,
+                open_settings,
+                fill_dialog,
+                wait_for_error,
+                dialog_state,
+                edit,
+                wait_for_sites,
+                assign_site,
+                unassign_site,
+            ) = page_helpers(command, script)
             open_settings([["Office", "purple", "briefcase"], ["Banking", "green", "money"]])
+            wait_for_sites([["bank.example", "Office"], ["mail.intranet.example", "Banking"]])
 
             # Removing a container takes a second click, on a button that says what is lost.
             edit("Office")
@@ -263,6 +397,10 @@ def run_test(webdriver_binary):
                 containers_file, lambda saved: saved_containers(saved) == [("Banking", "green", "money")]
             )
 
+            # The sites of a removed container are assigned to nothing anymore.
+            wait_for_sites([["mail.intranet.example", "Banking"]])
+            assert saved["siteAssignments"] == [{"site": "mail.intranet.example", "container": banking_id}], saved
+
             # The name of a removed container is free again, and its ID is not.
             script("document.querySelector('#container-add').click();")
             assert dialog_state()["color"] == "blue"
@@ -274,7 +412,7 @@ def run_test(webdriver_binary):
             )
             assert saved["containers"][1]["id"] not in (1, banking_id), saved
 
-    print("PASS: Containers are added, changed and removed in the settings page, and survive a restart")
+    print("PASS: Containers are added, changed and removed and sites are assigned in the settings page")
 
 
 if __name__ == "__main__":

@@ -143,6 +143,8 @@ private:
     void add_container(JsonValue const&);
     void update_container(JsonValue const&);
     void remove_container(JsonValue const&);
+    void assign_container_site(JsonValue const&);
+    void unassign_container_site(JsonValue const&);
     void report_container_result(String operation, Optional<String> error);
 
     Optional<JsonObject> m_current_settings;
