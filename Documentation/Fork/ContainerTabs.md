@@ -177,9 +177,10 @@ It is asked in two places, both before anything is requested from the site:
 
 - when the browser itself starts a navigation in a tab (`ViewImplementation::load()`): an address typed in the location
   bar, a bookmark, a link opened in a new tab, a URL from the command line;
-- when a page asks for a navigation of a tab (`WebContentPage::did_request_navigation_of_navigable()`): a link, a form,
-  a script, and the first page of a tab that `window.open()` or a link with a target opened. A frame is not asked
-  about: it is in the container of the tab it is part of.
+- when a page asks for a navigation of a tab, its own (`WebContentPage::did_request_navigation_start()`) or one that
+  another process hosts (`WebContentPage::did_request_navigation_of_navigable()`): a link, a form, a script, and the
+  first page of a tab that `window.open()` or a link with a target opened. A frame is not asked about: it is in the
+  container of the tab it is part of.
 
 The new tab is opened next to the tab that was asked, and is activated. It asks for the address only, as if the user
 had typed it there. What the navigation carried besides stays behind in the container it came from: the page that

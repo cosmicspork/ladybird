@@ -2731,6 +2731,15 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
     if (start_request.has_value())
         start_request->initiator_origin = initiator_origin.release_value();
 
+    // AD-HOC: A page of a site that the user assigned to a container opens in a tab of that container instead. Only a
+    //         tab is in a container of its own: a frame is in that of the tab it is part of.
+    if (start_request.has_value() && target_navigable->is_top_level_traversable()) {
+        if (auto view = target_navigable->top_level_traversable().view(); view.has_value() && view->open_in_assigned_container_instead(url)) {
+            async_cancel_navigation_params_creation(navigable_id, navigation_id);
+            return;
+        }
+    }
+
     if (!start_request.has_value()) {
         if (url.scheme() != "javascript"sv) {
             client().did_misbehave("did_request_navigation_start"sv, "navigation without a start request is not to a javascript: URL"sv);
