@@ -1713,8 +1713,8 @@
                             </div>
                             <p class="description">
                                 If the proxy cannot be reached, pages fail to load rather than connect without it. A
-                                change applies to new connections: connections that are already open keep their route
-                                until they close.
+                                change applies at once: connections that were made by another route are closed, so pages
+                                that are still loading, or that have a connection open, may need to be reloaded.
                             </p>
                         </div>
                     </div>

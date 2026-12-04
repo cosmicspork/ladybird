@@ -3351,11 +3351,18 @@ ResolvedProxySettings Application::resolve_proxy_settings(ProxySettings const& p
 
 void Application::proxy_settings_changed(Badge<ApplicationSettingsObserver>)
 {
+    auto had_proxy_configuration = !m_request_server_options.proxy_configuration.is_empty();
+
     // NB: Whatever reads the proxy configuration from here on, such as the launch of a RequestServer or of a WebRTC
     //     helper, has to see the new one.
     m_request_server_options.proxy_configuration = resolve_proxy_settings(m_settings->proxy_settings()).configuration;
     if (m_request_server_manager)
         m_request_server_manager->proxy_configuration_changed();
+
+    // A WebRTC helper has network access only if it was launched with no proxy configured, and none of its traffic
+    // can go through a proxy.
+    if (m_process_manager && had_proxy_configuration != !m_request_server_options.proxy_configuration.is_empty())
+        terminate_webrtc_client_processes();
 }
 
 void Application::background_networking_settings_changed(Badge<ApplicationSettingsObserver>)

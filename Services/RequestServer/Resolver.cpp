@@ -8,6 +8,7 @@
 #include <AK/NeverDestroyed.h>
 #include <LibCore/EventLoop.h>
 #include <LibTLS/TLSv12.h>
+#include <LibURL/URL.h>
 #include <RequestServer/CURL.h>
 #include <RequestServer/ControlConnectionFromClient.h>
 #include <RequestServer/Resolver.h>
@@ -37,6 +38,17 @@ HTTP::ProxyConfiguration const& proxy_configuration()
 void set_proxy_configuration(HTTP::ProxyConfiguration proxy_configuration)
 {
     g_proxy_configuration = move(proxy_configuration);
+}
+
+bool is_current_proxy_route(URL::URL const& url, Optional<HTTP::Proxy> const& proxy)
+{
+    if (g_proxy_configuration.blocks_all_requests())
+        return false;
+
+    auto current_proxy = g_proxy_configuration.proxy_for(url);
+    if (!current_proxy.has_value())
+        return !proxy.has_value();
+    return proxy.has_value() && *proxy == *current_proxy;
 }
 
 Optional<Utf16String> const& process_top_level_site()

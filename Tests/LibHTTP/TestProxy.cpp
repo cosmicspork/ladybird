@@ -104,9 +104,30 @@ TEST_CASE(proxy_environment_precedence)
     configuration = configuration_from({ { "HTTP_PROXY"sv, "http://upper"sv }, { "HTTPS_PROXY"sv, "http://upper"sv } });
     EXPECT(!configuration.proxy_for(url("http://example.com"sv)).has_value());
     EXPECT_EQ(configuration.proxy_for(url("https://example.com"sv))->host, "upper"sv);
+}
 
-    configuration = configuration_from({ { "http_proxy"sv, "ftp://invalid"sv } });
-    EXPECT(configuration.is_empty());
+TEST_CASE(proxy_environment_that_cannot_be_parsed_blocks_all_requests)
+{
+    // A variable that asks for a proxy must never result in direct connections, whatever the other variables say.
+    for (auto value : { "ftp://invalid"sv, "socks5://"sv, "http://proxy:0"sv, "http://proxy:port"sv, "http://[::1"sv, "::1:3128"sv }) {
+        for (auto name : { "all_proxy"sv, "ALL_PROXY"sv, "http_proxy"sv, "https_proxy"sv, "HTTPS_PROXY"sv }) {
+            auto configuration = configuration_from({ { name, value } });
+            EXPECT(configuration.blocks_all_requests());
+            EXPECT(!configuration.is_empty());
+        }
+    }
+
+    auto configuration = configuration_from({ { "all_proxy"sv, "http://proxy"sv }, { "https_proxy"sv, "ftp://invalid"sv } });
+    EXPECT(configuration.blocks_all_requests());
+    EXPECT(!configuration.proxy_for(url("http://example.com"sv)).has_value());
+
+    // A variable that is not consulted, or that is set to nothing, asks for no proxy.
+    EXPECT(configuration_from({ { "HTTP_PROXY"sv, "ftp://invalid"sv } }).is_empty());
+    EXPECT(configuration_from({ { "all_proxy"sv, "  "sv } }).is_empty());
+    EXPECT(configuration_from({ { "no_proxy"sv, "ftp://invalid"sv } }).is_empty());
+
+    // As with libcurl, the lowercase name wins when both are set, so only it is looked at.
+    EXPECT(!configuration_from({ { "all_proxy"sv, "http://proxy"sv }, { "ALL_PROXY"sv, "ftp://invalid"sv } }).blocks_all_requests());
 }
 
 TEST_CASE(no_proxy_matching)

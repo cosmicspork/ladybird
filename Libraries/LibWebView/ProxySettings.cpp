@@ -142,6 +142,9 @@ ResolvedProxySettings resolve_proxy_settings(ProxySettings const& settings, HTTP
         break;
     case FFI::ProxySettingsDecision::Environment:
         resolved.configuration = environment;
+        // NB: This takes the place of anything wrong with the saved proxy, which is not the one in the way.
+        if (environment.blocks_all_requests())
+            resolved.error = "A proxy environment variable names a proxy that cannot be used. Nothing is loaded from the network until it is corrected or unset."_string;
         break;
     case FFI::ProxySettingsDecision::Manual: {
         VERIFY(resolution.proxy_type <= to_underlying(HTTP::Proxy::Type::SOCKS5Hostname));

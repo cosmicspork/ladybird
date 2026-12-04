@@ -14,6 +14,7 @@
 #include <LibCore/Forward.h>
 #include <LibDNS/Resolver.h>
 #include <LibHTTP/Proxy.h>
+#include <LibURL/Forward.h>
 
 namespace RequestServer {
 
@@ -70,6 +71,11 @@ void set_default_certificate_path(ByteString);
 
 HTTP::ProxyConfiguration const& proxy_configuration();
 void set_proxy_configuration(HTTP::ProxyConfiguration);
+
+// Whether the proxy configuration still gives the URL the route that was chosen for it earlier: through that proxy, or
+// directly if there is none. The configuration can change at any time, and whatever chose a route before the change
+// must not connect by it, or stay connected by it, after the change.
+bool is_current_proxy_route(URL::URL const&, Optional<HTTP::Proxy> const&);
 
 // The top-level site this RequestServer serves, when there is one per site.
 Optional<Utf16String> const& process_top_level_site();

@@ -737,8 +737,42 @@ void Request::notify_fetch_complete(Badge<ConnectionFromClient>, int result_code
     handle_fetch_complete(result_code);
 }
 
+// A request chooses its route, through a proxy or not, before its lookups. If the proxy configuration has changed since,
+// the request must not go on by that route: it is failed rather than sent again, as part of it may have been sent already.
+bool Request::fail_if_proxy_route_is_not_current()
+{
+    if (is_current_proxy_route(m_url, m_proxy))
+        return false;
+
+    dbgln_if(REQUESTSERVER_DEBUG, "Request[{}]: The proxy configuration no longer routes {} the way this request was going to reach it", m_request_id, m_url);
+
+    // NB: A transfer lease can keep this request alive after it fails, and curl would carry on with a transfer that is
+    //     left with it.
+    (void)detach_curl_handle_from_multi();
+
+    m_network_error = proxy_configuration().blocks_all_requests()
+        ? Requests::NetworkError::BlockedByProxyConfiguration
+        : Requests::NetworkError::ProxyConfigurationChanged;
+    transition_to_state(State::Error);
+    return true;
+}
+
+void Request::proxy_configuration_changed(Badge<ConnectionFromClient>)
+{
+    // NB: A request that has not handed a transfer to curl yet checks its route when it does. One whose transfer has
+    //     ended is no longer on the network, and only has to give the client the rest of what it received.
+    if (!m_curl_easy_handle_is_in_multi || m_curl_result_code.has_value())
+        return;
+    if (m_state == State::Connect || m_state == State::Fetch)
+        fail_if_proxy_route_is_not_current();
+}
+
 void Request::handle_fetch_complete(int result_code)
 {
+    // The request may have been failed, by a change of proxy configuration, while it waited to go on from here.
+    if (m_state == State::Error)
+        return;
+
     if (result_code == CURLE_OK && defer_until_response_cookies_and_hsts_policy_are_stored([this, result_code] { handle_fetch_complete(result_code); }))
         return;
 
@@ -1298,7 +1332,9 @@ void Request::handle_dns_lookup_state()
         resolve_proxy_host(m_proxy, weak_callback(*this, [proxy = m_proxy](auto& self, ErrorOr<void> result) {
             if (result.is_error()) {
                 dbgln("Request::handle_dns_lookup_state: Proxy lookup failed: {}", result.error());
-                self.m_network_error = Requests::NetworkError::UnableToResolveProxy;
+                self.m_network_error = proxy_configuration().blocks_all_requests()
+                    ? Requests::NetworkError::BlockedByProxyConfiguration
+                    : Requests::NetworkError::UnableToResolveProxy;
                 self.transition_to_state(State::Error);
                 return;
             }
@@ -1436,6 +1472,9 @@ bool Request::configure_certificate_verification()
 
 void Request::handle_connect_state()
 {
+    if (fail_if_proxy_route_is_not_current())
+        return;
+
     m_curl_easy_handle = curl_easy_init();
     if (!m_curl_easy_handle) {
         dbgln("Request::handle_connect_state: Failed to initialize curl easy handle");
@@ -1462,6 +1501,9 @@ void Request::handle_connect_state()
     set_option(CURLOPT_CONNECTTIMEOUT, s_connect_timeout_seconds);
     set_option(CURLOPT_CONNECT_ONLY, 1L);
     set_option(CURLOPT_PROXY, m_proxy.has_value() ? m_proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     // Pre-populate the multi's hostcache so libcurl skips its threaded resolver entirely.
     set_curl_resolve_list(m_dns_result ? build_curl_resolve_list(*m_dns_result, m_url.serialized_host(), m_url.port_or_default()) : Optional<ByteString> {});
@@ -1475,6 +1517,9 @@ void Request::handle_connect_state()
 void Request::handle_fetch_state()
 {
     dbgln_if(REQUESTSERVER_DEBUG, "RequestServer: DNS lookup successful");
+
+    if (fail_if_proxy_route_is_not_current())
+        return;
 
     m_curl_easy_handle = curl_easy_init();
     if (!m_curl_easy_handle) {
@@ -1633,6 +1678,9 @@ void Request::handle_fetch_state()
     }
 
     set_option(CURLOPT_PROXY, m_proxy.has_value() ? m_proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     set_curl_resolve_list(m_dns_result ? build_curl_resolve_list(*m_dns_result, connect_host(), connect_port()) : Optional<ByteString> {});
 
@@ -1686,7 +1734,7 @@ void Request::handle_complete_state()
         }
 
         if (m_curl_result_code != CURLE_OK) {
-            m_network_error = curl_code_to_network_error(*m_curl_result_code);
+            m_network_error = curl_code_to_network_error(*m_curl_result_code, m_proxy.has_value() ? ThroughProxy::Yes : ThroughProxy::No);
 
             if (m_network_error == Requests::NetworkError::SSLVerificationFailed && m_aia_collector && m_aia_collector->rejected_self_signed_certificate_fingerprint.has_value()) {
                 m_network_error = Requests::NetworkError::SSLSelfSignedCertificate;

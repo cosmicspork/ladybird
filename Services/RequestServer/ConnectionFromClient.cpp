@@ -205,6 +205,38 @@ void ConnectionFromClient::cancel_owned_work()
     m_pending_aia_lookups.clear();
 }
 
+void ConnectionFromClient::proxy_configuration_changed(Badge<ControlConnectionFromClient>)
+{
+    // curl only reuses a connection for a request with the same proxy, so an idle connection cannot carry a request the
+    // wrong way. But it stays open to its server, by the old route, for as long as the server lets it. This closes the
+    // idle ones now, and each one that is in use once its transfer ends.
+    for (auto* multi_handle : { m_fetch_curl.handle, m_websocket_curl.handle }) {
+        auto result = curl_multi_setopt(multi_handle, CURLMOPT_NETWORK_CHANGED, static_cast<long>(CURLMNWC_CLEAR_CONNS));
+        VERIFY(result == CURLM_OK);
+    }
+
+    // NB: A request that fails is only removed from its map later, so it is safe to walk the maps here. The requests
+    //     are collected first all the same, as failing one runs code that is free to start another.
+    Vector<Request*> requests;
+    for (auto* active_requests : { &m_active_requests, &m_active_revalidation_requests }) {
+        for (auto& request : *active_requests)
+            requests.append(request.value.ptr());
+    }
+    for (auto* request : requests)
+        request->proxy_configuration_changed({});
+
+    Vector<void*> aia_fetches_to_abandon;
+    for (auto const& fetch : m_aia_fetches) {
+        auto url = URL::Parser::basic_parse(fetch.value->url);
+        if (!url.has_value() || !is_current_proxy_route(*url, fetch.value->proxy))
+            aia_fetches_to_abandon.append(fetch.key);
+    }
+    for (auto* easy_handle : aia_fetches_to_abandon)
+        complete_aia_fetch(easy_handle, CURLE_ABORTED_BY_CALLBACK);
+
+    WebSocketImplCurl::proxy_configuration_changed(m_websocket_curl.handle);
+}
+
 void ConnectionFromClient::die()
 {
     Vector<Requests::RequestTransferLeaseKey> transfer_leases_to_cancel;
@@ -687,6 +719,12 @@ void ConnectionFromClient::abandon_aia_lookup(ByteString const& url)
 
 void ConnectionFromClient::start_aia_fetch(ByteString const& url, ByteString const& fetch_url, Optional<HTTP::Proxy> proxy, Optional<ByteString> resolve_entry)
 {
+    // The proxy was chosen before the lookups, and the proxy configuration may have changed during them.
+    if (auto parsed = URL::Parser::basic_parse(fetch_url); !parsed.has_value() || !is_current_proxy_route(*parsed, proxy)) {
+        abandon_aia_lookup(url);
+        return;
+    }
+
     auto waiting = m_pending_aia_lookups.take(url);
     if (!waiting.has_value() || waiting->is_empty())
         return;
@@ -703,6 +741,7 @@ void ConnectionFromClient::start_aia_fetch(ByteString const& url, ByteString con
     auto fetch = make<AIAFetch>();
     fetch->url = url;
     fetch->request_ids = move(*waiting);
+    fetch->proxy = proxy;
 
     auto set_option = [&](auto option, auto value) {
         if (auto result = curl_easy_setopt(easy_handle, option, value); result != CURLE_OK)
@@ -719,6 +758,9 @@ void ConnectionFromClient::start_aia_fetch(ByteString const& url, ByteString con
     set_option(CURLOPT_WRITEFUNCTION, aia_write_body);
     set_option(CURLOPT_WRITEDATA, fetch.ptr());
     set_option(CURLOPT_PROXY, proxy.has_value() ? proxy->to_curl_url().characters() : "");
+    // The proxy is already the one for this URL, or none for a host on the bypass list. Without this, curl would go on
+    // to apply the no_proxy variable of the environment, which the user's own proxy settings take the place of.
+    set_option(CURLOPT_NOPROXY, "");
 
     curl_slist* resolve_list = nullptr;
     for (auto const& entry : { move(resolve_entry), curl_resolve_entry_for_proxy(proxy) }) {
@@ -1058,6 +1100,12 @@ void ConnectionFromClient::look_up_websocket_host(u64 websocket_id, u64 originat
 void ConnectionFromClient::open_websocket(u64 websocket_id, u64 originating_page_id, URL::URL url, ByteString origin, Vector<ByteString> protocols, Vector<ByteString> extensions, Vector<HTTP::Header> additional_request_headers, Optional<HTTP::Proxy> proxy, RefPtr<DNS::LookupResult const> dns_result)
 {
     auto weak_self = make_weak_ptr<ConnectionFromClient>();
+
+    // The proxy was chosen before the lookups, and the proxy configuration may have changed during them.
+    if (!is_current_proxy_route(url, proxy)) {
+        fail_websocket(websocket_id, Requests::WebSocket::Error::CouldNotEstablishConnection);
+        return;
+    }
 
     WebSocket::ConnectionInfo connection_info(move(url));
     connection_info.set_origin(move(origin));

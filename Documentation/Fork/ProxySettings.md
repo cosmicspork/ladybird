@@ -1,6 +1,7 @@
 # Proxy settings and fail-closed proxying
 
-Status: partly implemented, see [Implementation status](#implementation-status). Tracked in the fork's issue #3.
+Status: implemented, apart from what [Implementation status](#implementation-status) lists as still to do. Tracked in
+the fork's issue #3.
 
 ## Problem
 
@@ -132,17 +133,47 @@ about:settings (JS) --WebUI--> UI process: Settings::set_proxy_settings()
 ```
 
 - No new IPC message is needed for the configuration itself. RequestServer's handler gains the step that discards
-  connections opened under the previous configuration (closing the libcurl multi handle's connection cache, and
-  cancelling requests whose configuration snapshot differs).
+  what was connected under the previous configuration, described below.
 - WebContent needs no change: it never connects on its own, and the PAC URL is unaffected.
-- `HelperProcess.cpp` already terminates and relaunches WebRTCClient helpers per WebContent. The change applies the
-  same relaunch when the effective configuration flips between empty and non-empty.
+- A WebRTCClient helper keeps the network access it was launched with. When the effective configuration flips between
+  empty and non-empty, `Application` ends every helper, and each renderer asks for a new one when it next needs it.
+
+### Connections that predate a change
+
+A request, WebSocket or certificate fetch chooses its route, through a proxy or directly, before its lookups, and
+connects some time later. `RequestServer::is_current_proxy_route()` answers whether the configuration still gives a URL
+the route that was chosen for it, and is asked in two places:
+
+- **Before connecting.** `Request::handle_connect_state()` and `handle_fetch_state()`, `open_websocket()` and
+  `start_aia_fetch()` fail what they were about to connect if its route is no longer current. This closes the window
+  between choosing the route and using it.
+- **When the configuration changes.** `ConnectionFromClient::proxy_configuration_changed()` fails every transfer that
+  is with curl by a route that is no longer current, drops every such WebSocket without a closing handshake, and tells
+  curl to close its idle connections and not to reuse the ones in use (`CURLMOPT_NETWORK_CHANGED`).
+
+Each of those connections is made with `CURLOPT_NOPROXY` set to nothing. RequestServer has already matched the URL
+against the bypass list, and curl would otherwise go on to apply the `no_proxy` variable of the environment by itself.
+With a proxy from the saved settings, that sent requests for the hosts in the variable directly, although the bypass
+list of the settings did not name them.
+
+A transfer whose route stays the same carries on. A host on the bypass list, for example, keeps its direct connection
+when a proxy is set for everything else. A failed request is not sent again by RequestServer, because part of it may
+have reached the server. The page sees a network error and can be reloaded.
+
+The lookup of a host name that was already on its way to a DNS server when a proxy was set cannot be recalled. Nothing
+connects on its answer.
 
 ### Error page
 
-`Requests::NetworkError` gains `ProxyConnectionFailed`, mapped from libcurl's proxy errors (`CURLE_COULDNT_CONNECT`
-when a proxy was in use, and `CURLE_PROXY` with `CURLINFO_PROXY_ERROR`). The network error page shows "The
-proxy server refused the connection" with the proxy's address, and links to the proxy settings.
+`Requests::NetworkError` gains three values, which the network error page shows by their text:
+
+| Error | When | Text |
+|-------|------|------|
+| `UnableToConnectThroughProxy` | libcurl's `CURLE_COULDNT_CONNECT` while a proxy was in use, and `CURLE_PROXY` | Unable to connect through the proxy |
+| `BlockedByProxyConfiguration` | the configuration blocks every request | The proxy settings cannot be used, so nothing may connect |
+| `ProxyConfigurationChanged` | the request's route changed under it | The proxy settings changed while the request was in progress |
+
+An error page of its own, with the proxy's address and a link to the proxy settings, is still to do.
 
 ### Rust and C++ split
 
@@ -179,15 +210,21 @@ New files: the crate, `settings/proxy.js`, and the tests below.
 
 ## Commit series
 
-1. `LibWebView: Add a Rust crate that validates proxy settings`
-2. `LibWebView: Persist proxy settings`
-3. `RequestServer: Drop connections made under a previous proxy configuration`
-4. `LibWebView: Relaunch WebRTC helpers when proxy settings change`
-5. `LibRequests+RequestServer: Report proxy connection failures separately`
-6. `LibWebView: Apply saved proxy settings to RequestServer`
-7. `Base: Add proxy settings to about:settings`
+As landed:
 
-Each commit leaves the default (`system`) behavior identical to upstream.
+1. `LibHTTP+RequestServer: Add a proxy configuration that blocks requests`
+2. `LibWebView: Add a Rust crate that decides the proxy configuration`
+3. `LibWebView: Persist proxy settings and apply them to RequestServer`
+4. `LibWebView+Base: Add proxy settings to about:settings`
+5. `RequestServer: Keep curl from applying the proxy environment itself`
+6. `LibRequests+RequestServer: Report failures of a proxy separately`
+7. `RequestServer: Drop connections made under another proxy configuration`
+8. `LibHTTP+LibWebView: Block all requests when a proxy variable is unusable`
+9. `LibWebView: End WebRTC helpers when proxy settings change their access`
+
+Each commit leaves the default (`system`) behavior identical to upstream, with one exception: commit 8 changes what a
+proxy environment variable that cannot be parsed does, from being ignored to blocking every request. It stands alone
+and can be dropped without the others.
 
 ## Test plan
 
@@ -219,22 +256,31 @@ Landed in the first pull request for #3:
 - `proxySettings` in `Settings.json`, and the effective configuration reaching every RequestServer at launch and when
   the setting changes
 - the Proxy section of `about:settings`, including the forced and error states
-- tests: the crate's unit tests, `Tests/LibWebView/TestProxySettings.cpp`, and additions to
-  `Tests/LibHTTP/TestProxy.cpp` and `Tests/RequestServer/TestProxyHostResolution.cpp`
+- tests: the crate's unit tests, `Tests/LibWebView/TestProxySettings.cpp`, additions to `Tests/LibHTTP/TestProxy.cpp`
+  and `Tests/RequestServer/TestProxyHostResolution.cpp`, and `Tests/LibWebView/test-webdriver-proxy-settings.py`
 
-Still to do, and the reason the series is not complete:
+Landed in the second:
 
-- **Connections that predate a change.** A new configuration applies to requests that start after it. Requests in
-  flight, open WebSockets and WebRTC helpers that are already running keep the route they were made with (commits 3
-  and 4 of the series below). The settings page says so.
-- **Error page.** A refused proxy connection is still reported as "Unable to connect", and a blocked request as
-  "Unable to resolve proxy" (commit 5).
-- **Tests with a live proxy.** The in-process proxy and origin servers of `TestProxyFailClosed.cpp`, and the WebDriver
-  end-to-end test.
+- connections that predate a change: requests, WebSockets, certificate fetches and idle connections, as described
+  under [Connections that predate a change](#connections-that-predate-a-change)
+- curl no longer applies the `no_proxy` variable of the environment to a proxy from the saved settings
+- the three network errors
+- a proxy environment variable that is set but cannot be parsed, such as `all_proxy=bogus`, blocks every request
+  instead of being ignored, and the settings page says so
+- WebRTC helpers are ended when a change of settings takes their network access away or gives it back
+- tests: `Tests/RequestServer/TestProxyFailClosed.cpp`, which runs RequestServer against an origin, an HTTP proxy and
+  a SOCKS5 proxy on the loopback interface and asserts that the origin never sees a connection that should have gone to
+  a proxy
 
-An environment variable that is set but cannot be parsed, such as `all_proxy=bogus`, is still ignored by
-`ProxyConfiguration::from_environment()`, as upstream does. That is a direct connection where a proxy was asked for,
-and is worth closing in the same way as for saved settings.
+Still to do:
+
+- **Error page.** The three errors are told apart by their text only. A page of their own with the proxy's address
+  and a link to the settings is not written.
+- **A test of certificate fetches through a live proxy.** The route checks for AIA fetches are in place, but
+  `TestProxyFailClosed.cpp` has no TLS origin with a missing intermediate certificate to trigger one.
+- **A test that a WebRTC helper is ended.** See the pull request for what was and was not checked.
+- **WebSocket errors.** A WebSocket that fails because of the proxy reports the same error as any other failure to
+  connect.
 
 ## Open questions
 

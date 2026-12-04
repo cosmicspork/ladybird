@@ -35,7 +35,12 @@ ByteString build_curl_resolve_list(DNS::LookupResult const& dns_result, StringVi
 // requests to the same host can be spread across the addresses it resolved to instead of all piling onto whichever
 // one libcurl would pick. Empty when there is only one address, i.e. nothing to spread over.
 Optional<ByteString> build_curl_connect_to_entry(DNS::LookupResult const& dns_result, StringView host, u16 port, u32 address_index);
-Requests::NetworkError curl_code_to_network_error(int code);
+
+enum class ThroughProxy : u8 {
+    No,
+    Yes,
+};
+Requests::NetworkError curl_code_to_network_error(int code, ThroughProxy = ThroughProxy::No);
 ErrorOr<void> initialize_libcurl();
 
 // The caller keeps the collector alive until the handle is cleaned up, including if the TLS handshake fails.

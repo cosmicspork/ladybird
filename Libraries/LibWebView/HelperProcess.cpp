@@ -431,6 +431,17 @@ ErrorOr<NonnullRefPtr<ImageDecoderControlClient>> launch_image_decoder_process(u
     return launch_server_process_for<ImageDecoderControlClient>(owner_child_id, is_private, "ImageDecoder"sv, move(arguments), site);
 }
 
+void terminate_webrtc_client_processes()
+{
+    Vector<u64> helpers;
+    Application::process_manager().for_each_process([&](Process& process) {
+        if (process.type() == ProcessType::WebRTCClient)
+            helpers.append(process.child_id());
+    });
+    for (auto child_id : helpers)
+        (void)Application::process_manager().terminate_child(child_id, Core::Process::TerminationMode::Forceful);
+}
+
 ErrorOr<IPC::TransportHandle> launch_webrtc_client_process(WebContentClient& client)
 {
     // A renderer only asks again once it has lost its helper, so one that is still around is on its way out. Never let
